@@ -26,12 +26,13 @@ jobs:
       - name: Build and verify startup
         run: |
           make build
-          ./bin/ton-ledger
+          ./bin/ton-ledger -check
       - name: Verify the local PostgreSQL setup
         run: |
           make setup
           make db-up
-          docker compose exec -T postgres psql -U ton_ledger -d ton_ledger -c 'SELECT 1'
+          ./bin/ton-ledger -migrate
+          make test-db
       - name: Stop PostgreSQL
         if: always()
         run: if [ -f .env ]; then make db-down; fi

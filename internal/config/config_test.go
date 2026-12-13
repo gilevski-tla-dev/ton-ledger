@@ -15,13 +15,14 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Config{
+		PostgresPort:      5432,
 		Environment:       "development",
 		LogLevel:          slog.LevelInfo,
 		MaxWalletsPerUser: 10,
 		DefaultSpamFilter: "moderate",
 	}
 	if cfg != want {
-		t.Fatalf("got %+v, want %+v", cfg, want)
+		t.Fatal("unexpected default settings")
 	}
 }
 
@@ -36,7 +37,22 @@ func TestLoadOverrides(t *testing.T) {
 	}
 	if cfg.Environment != "production" || cfg.LogLevel != slog.LevelDebug ||
 		cfg.MaxWalletsPerUser != 5 || cfg.DefaultSpamFilter != "off" {
-		t.Fatalf("unexpected settings: %+v", cfg)
+		t.Fatal("unexpected settings")
+	}
+}
+
+func TestTelegramToken(t *testing.T) {
+	t.Chdir(t.TempDir())
+	clearSettings(t)
+	writeDotEnv(t, "TELEGRAM_BOT_TOKEN=1234:test_token-A\n")
+	cfg, err := Load()
+	if err != nil || cfg.TelegramBotToken != "1234:test_token-A" {
+		t.Fatal("could not load token from .env")
+	}
+	t.Setenv("TELEGRAM_BOT_TOKEN", "private-value/path")
+	_, err = Load()
+	if err == nil || strings.Contains(err.Error(), "private-value") {
+		t.Fatal("expected a sanitized token error")
 	}
 }
 
@@ -44,6 +60,9 @@ func TestInvalidSettings(t *testing.T) {
 	for _, tc := range []struct{ key, value string }{
 		{"APP_ENV", "prodution"},
 		{"LOG_LEVEL", "verbose"},
+		{"POSTGRES_PORT", "0"},
+		{"POSTGRES_PORT", "65536"},
+		{"POSTGRES_PORT", "abc"},
 		{"MAX_WALLETS_PER_USER", "0"},
 		{"MAX_WALLETS_PER_USER", "-1"},
 		{"MAX_WALLETS_PER_USER", "ten"},
@@ -79,10 +98,21 @@ func writeDotEnv(t *testing.T, data string) {
 
 func clearSettings(t *testing.T) {
 	t.Helper()
-	for _, key := range []string{"APP_ENV", "LOG_LEVEL", "MAX_WALLETS_PER_USER", "DEFAULT_SPAM_FILTER"} {
+	for _, key := range []string{"APP_ENV", "LOG_LEVEL", "MAX_WALLETS_PER_USER", "DEFAULT_SPAM_FILTER", "TELEGRAM_BOT_TOKEN", "POSTGRES_PORT", "POSTGRES_PASSWORD"} {
 		t.Setenv(key, "")
 		if err := os.Unsetenv(key); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestLocalPostgresSettings(t *testing.T) {
+	t.Chdir(t.TempDir())
+	clearSettings(t)
+	writeDotEnv(t, "POSTGRES_PORT=5444\nPOSTGRES_PASSWORD=private-value\n")
+	t.Setenv("POSTGRES_PORT", "5445")
+	cfg, err := Load()
+	if err != nil || cfg.PostgresPort != 5445 || cfg.PostgresPassword != "private-value" {
+		t.Fatal("unexpected postgres settings")
 	}
 }

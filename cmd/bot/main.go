@@ -1,13 +1,24 @@
 package main
 
 import (
+	"context"
+	"errors"
+	"flag"
 	"log/slog"
 	"os"
+	"os/signal"
+	"syscall"
+	"time"
 
 	"github.com/gilevski-tla-dev/ton-ledger/internal/config"
+	"github.com/gilevski-tla-dev/ton-ledger/internal/storage"
+	"github.com/gilevski-tla-dev/ton-ledger/internal/telegram"
 )
 
 func main() {
+	check := flag.Bool("check", false, "validate configuration offline and exit")
+	migrate := flag.Bool("migrate", false, "apply pending migrations without starting Telegram")
+	flag.Parse()
 	cfg, err := config.Load()
 	if err != nil {
 		slog.Error("Configuration failed", "error", err)
@@ -23,5 +34,37 @@ func main() {
 	logger.Debug("Loaded wallet defaults",
 		"max_wallets_per_user", cfg.MaxWalletsPerUser,
 		"spam_filter", cfg.DefaultSpamFilter)
-	logger.Info("Configuration valid. Telegram monitoring is not enabled yet.")
+	if *check {
+		logger.Info("Configuration valid. Offline check complete.")
+		return
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	err = run(ctx, cfg, logger, *migrate)
+	stop()
+	if err != nil {
+		slog.Error("Application stopped", "error", err)
+		os.Exit(1)
+	}
+}
+
+func run(ctx context.Context, cfg config.Config, logger *slog.Logger, migrateOnly bool) error {
+	if !migrateOnly && cfg.TelegramBotToken == "" {
+		return errors.New("set TELEGRAM_BOT_TOKEN in .env to start the bot, or run make config-check")
+	}
+	startup, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	store, err := storage.Open(startup, cfg.PostgresPort, cfg.PostgresPassword)
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	if err := store.Migrate(startup); err != nil {
+		return err
+	}
+	cancel()
+	logger.Info("Database ready")
+	if migrateOnly {
+		return nil
+	}
+	return telegram.Run(ctx, cfg.TelegramBotToken, logger, store)
 }

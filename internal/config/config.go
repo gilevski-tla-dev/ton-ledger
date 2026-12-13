@@ -5,17 +5,23 @@ import (
 	"errors"
 	"log/slog"
 	"os"
+	"regexp"
 	"strconv"
 
 	"github.com/joho/godotenv"
 )
 
 type Config struct {
+	TelegramBotToken  string
+	PostgresPassword  string
+	PostgresPort      uint16
 	Environment       string
 	LogLevel          slog.Level
 	MaxWalletsPerUser int
 	DefaultSpamFilter string
 }
+
+var tokenPattern = regexp.MustCompile(`^[0-9]+:[A-Za-z0-9_-]+$`)
 
 // Load reads an optional .env file without modifying the process environment.
 func Load() (Config, error) {
@@ -35,9 +41,19 @@ func Load() (Config, error) {
 		return fallback
 	}
 
+	port, err := strconv.ParseUint(get("POSTGRES_PORT", "5432"), 10, 16)
+	if err != nil || port == 0 {
+		return Config{}, errors.New("POSTGRES_PORT must be between 1 and 65535")
+	}
 	cfg := Config{
+		PostgresPort:      uint16(port),
+		PostgresPassword:  get("POSTGRES_PASSWORD", ""),
+		TelegramBotToken:  get("TELEGRAM_BOT_TOKEN", ""),
 		Environment:       get("APP_ENV", "development"),
 		DefaultSpamFilter: get("DEFAULT_SPAM_FILTER", "moderate"),
+	}
+	if cfg.TelegramBotToken != "" && !tokenPattern.MatchString(cfg.TelegramBotToken) {
+		return Config{}, errors.New("invalid TELEGRAM_BOT_TOKEN format")
 	}
 	switch cfg.Environment {
 	case "development", "test", "production":
