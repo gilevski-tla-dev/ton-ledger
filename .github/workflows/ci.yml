@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Check dependencies, formatting and tests
+        run: |
+          go mod download
+          go mod verify
+          go mod tidy -diff
+          make check
+      - name: Build and verify startup
+        run: |
+          make build
+          ./bin/ton-ledger
+      - name: Verify the local PostgreSQL setup
+        run: |
+          make setup
+          make db-up
+          docker compose exec -T postgres psql -U ton_ledger -d ton_ledger -c 'SELECT 1'
+      - name: Stop PostgreSQL
+        if: always()
+        run: if [ -f .env ]; then make db-down; fi

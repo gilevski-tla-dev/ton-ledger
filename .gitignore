@@ -1,0 +1,19 @@
+# Local configuration and credentials
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+
+# Build and test output
+/bin/
+/bot
+*.test
+coverage.*
+*.prof
+*.log
+
+# Editor and OS files
+.DS_Store
+.idea/
+.vscode/
