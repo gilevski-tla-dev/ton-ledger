@@ -9,6 +9,7 @@ import (
 const sourceURL = "https://github.com/gilevski-tla-dev/ton-ledger"
 
 type screen struct {
+	prompt   *prompt
 	text     string
 	keyboard *models.InlineKeyboardMarkup
 }
@@ -21,6 +22,7 @@ func mainMenu(t i18n.Messages) screen {
 				{Text: t.SwitchLabel, CallbackData: "lang:" + string(t.SwitchTo)},
 				{Text: t.HelpButton, CallbackData: "help"},
 			},
+			{{Text: t.Wallets, CallbackData: "wallets"}},
 		}},
 	}
 }

@@ -4,19 +4,21 @@
 
 One Go process polls Telegram for messages and button clicks in private chats. Before polling, it connects to the local PostgreSQL database through the pgx driver and applies embedded Goose migrations. The application and migrations share a single connection pool with up to eight connections.
 
-Handlers use the Preferences interface. The PostgreSQL store executes sqlc-generated queries. The first menu or help request creates a row with a Telegram ID, language and creation time. The default language is English. A concurrent first visit cannot overwrite an existing choice. A language change uses an upsert so that buttons on older messages also work. The bot edits the menu only after the write succeeds. A storage failure produces a bilingual warning and leaves the existing menu intact.
+Handlers use the Store interface. The PostgreSQL store executes sqlc-generated queries. The first menu or help request creates a row with a Telegram ID, language and creation time. The default language is English. A concurrent first visit cannot overwrite an existing choice. A language change uses an upsert so that buttons on older messages also work. The bot edits the menu only after the write succeeds. A storage failure produces a bilingual warning and leaves the existing menu intact.
 
 The go-telegram/bot SDK polls and routes updates in arrival order. Handlers enqueue work in eight bounded FIFO queues. A private chat always maps to the same worker, so a language change precedes a subsequent help request. Chats sharing a worker also share any delay. Each button click is acknowledged before editing the menu. Group messages and callbacks from a different user cannot change preferences.
 
 Menu replies are best effort. Telegram can confirm updates while work is still in memory, so a restart may lose pending replies. A rate-limited send is retried once after the requested delay. Application logs omit raw SDK errors, request URLs and message bodies.
 
-## Planned wallet architecture
+## Wallet subscriptions
 
-The following sections describe later milestones.
+The [address parser](../internal/wallet/wallet.go) normalizes supported mainnet formats to lowercase raw addresses. PostgreSQL stores one address per network and one subscription per user and address. The subscription owns the label. Every lookup, rename and removal uses both the Telegram ID and the subscription ID. Deleting a subscription leaves the shared public address row intact. Future monitoring jobs should select only addresses with active subscriptions. Watching an address does not prove ownership.
 
-### Subscription model
+Each addition runs in a read-committed transaction. A row lock on the user serializes concurrent additions for that user. A unique constraint rejects equivalent duplicates. If the count after insertion exceeds the configured limit, the entire transaction rolls back.
 
-One Go process serves the Telegram interface and runs background jobs. PostgreSQL stores normalized TON addresses once per network. A subscription connects a Telegram user to an address and holds that user's label and notification settings. Every edit must check the caller's ownership of the subscription. Watching an address does not prove ownership of the wallet.
+The bot keeps a pending address or rename prompt in memory per private chat for up to five minutes. It stores only the operation and subscription ID. A menu action, cancellation or restart clears the prompt. Telegram buttons reference subscription IDs so an old confirmation cannot remove a newly created subscription for the same address.
+
+## Planned monitoring
 
 ### Event processing
 

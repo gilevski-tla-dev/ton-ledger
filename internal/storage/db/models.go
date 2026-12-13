@@ -13,3 +13,16 @@ type TelegramUser struct {
 	Language   string
 	CreatedAt  time.Time
 }
+
+type WalletAddress struct {
+	ID      int64
+	Network string
+	Address string
+}
+
+type WalletSubscription struct {
+	ID         int64
+	TelegramID int64
+	AddressID  int64
+	Label      string
+}

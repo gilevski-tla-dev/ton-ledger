@@ -1,4 +1,4 @@
-// Package storage persists Telegram preferences in PostgreSQL.
+// Package storage persists Telegram preferences and wallet subscriptions in PostgreSQL.
 package storage
 
 import (

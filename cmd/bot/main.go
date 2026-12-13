@@ -66,5 +66,5 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, migrateOnl
 	if migrateOnly {
 		return nil
 	}
-	return telegram.Run(ctx, cfg.TelegramBotToken, logger, store)
+	return telegram.Run(ctx, cfg.TelegramBotToken, logger, store, cfg.MaxWalletsPerUser)
 }

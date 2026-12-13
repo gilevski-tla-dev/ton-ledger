@@ -9,9 +9,10 @@ const (
 )
 
 // Unavailable must be readable even when the language cannot be loaded.
-const Unavailable = "Settings unavailable. Please try again.\nНастройки недоступны. Попробуйте ещё раз."
+const Unavailable = "Service unavailable. Please try again.\nСервис недоступен. Попробуйте ещё раз."
 
 type Messages struct {
+	WalletText
 	Welcome, Help            string
 	HelpButton, Source, Back string
 	SwitchLabel              string
@@ -22,8 +23,9 @@ type Messages struct {
 func For(lang Language) Messages {
 	if lang == Russian {
 		return Messages{
-			Welcome:     "TON Ledger\n\nДобро пожаловать! Здесь можно сменить язык или открыть справку.",
-			Help:        "TON Ledger · Справка\n\n/start — открыть меню\n/help — показать справку\n\nОтслеживание публичных адресов TON появится позже. Никогда не отправляйте сид-фразу или приватный ключ.",
+			WalletText:  russianWallets,
+			Welcome:     "TON Ledger\n\nДобро пожаловать! Добавьте публичный адрес TON в список кошельков.",
+			Help:        "TON Ledger · Справка\n\n/start — открыть меню\n/help — показать справку\n/wallets — управлять адресами TON\n/cancel — отменить ввод\n\nБалансы и уведомления появятся позже. Никогда не отправляйте сид-фразу или приватный ключ.",
 			HelpButton:  "Справка",
 			Source:      "Исходный код",
 			Back:        "Главное меню",
@@ -32,8 +34,9 @@ func For(lang Language) Messages {
 		}
 	}
 	return Messages{
-		Welcome:     "TON Ledger\n\nWelcome! Switch languages or open Help to learn about this bot.",
-		Help:        "TON Ledger · Help\n\n/start — Open the menu\n/help — Show this guide\n\nTracking public TON addresses is coming later. Never send a seed phrase or private key.",
+		WalletText:  englishWallets,
+		Welcome:     "TON Ledger\n\nWelcome! Add a public TON address to your wallet list.",
+		Help:        "TON Ledger · Help\n\n/start — Open the menu\n/help — Show this guide\n/wallets — Manage TON addresses\n/cancel — Cancel input\n\nBalances and notifications are coming later. Never send a seed phrase or private key.",
 		HelpButton:  "Help",
 		Source:      "Source code",
 		Back:        "Main menu",

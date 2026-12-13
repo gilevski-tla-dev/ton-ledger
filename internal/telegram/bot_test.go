@@ -19,9 +19,11 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/gilevski-tla-dev/ton-ledger/internal/i18n"
+	"github.com/gilevski-tla-dev/ton-ledger/internal/wallet"
 )
 
 type testUsers struct {
+	wallet.Store
 	langs sync.Map
 }
 
@@ -154,7 +156,7 @@ func TestPollingStopsOnSetupError(t *testing.T) {
 			})}
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancel()
-			err := run(ctx, "1234:fake-secret", slog.New(slog.NewTextHandler(&logs, nil)), client, &testUsers{})
+			err := run(ctx, "1234:fake-secret", slog.New(slog.NewTextHandler(&logs, nil)), client, &testUsers{}, 10)
 			if err == nil || strings.Contains(err.Error()+logs.String(), "fake-secret") {
 				t.Fatal("expected a safe setup error")
 			}
@@ -222,13 +224,13 @@ func TestPollingDispatchAndShutdown(t *testing.T) {
 			return nil, errors.New("unexpected request")
 		}
 	})}
-	err := run(ctx, "1234:fake-secret", slog.Default(), client, &testUsers{})
+	err := run(ctx, "1234:fake-secret", slog.Default(), client, &testUsers{}, 10)
 	if err != nil || ctx.Err() != context.Canceled || polls != 2 {
 		t.Fatalf("polls=%d, ctx=%v, error=%v", polls, ctx.Err(), err)
 	}
 }
 
-type unavailableStore struct{}
+type unavailableStore struct{ wallet.Store }
 
 func (unavailableStore) Language(context.Context, int64) (i18n.Language, error) {
 	return "", errors.New("private-value")
