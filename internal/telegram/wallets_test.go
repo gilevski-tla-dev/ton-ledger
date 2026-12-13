@@ -110,6 +110,7 @@ func TestWalletConversation(t *testing.T) {
 		b.ProcessUpdate(ctx, &models.Update{CallbackQuery: cb})
 	}
 	raw := "0:" + strings.Repeat("0", 64)
+	const friendly = "UQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJKZ"
 	send("/wallets")
 	tap("add")
 	send("/cancel")
@@ -118,7 +119,7 @@ func TestWalletConversation(t *testing.T) {
 	send("invalid private input")
 	send(raw)
 	tap("add")
-	send("UQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJKZ")
+	send(friendly)
 	tap("rename:7")
 	send("Биржа")
 	tap("wallets")
@@ -131,16 +132,21 @@ func TestWalletConversation(t *testing.T) {
 	tap("wallets")
 	q.close()
 	tr := i18n.For(i18n.Russian)
-	want := []string{tr.Empty, tr.AskAddress, tr.Empty, tr.AskAddress, tr.InvalidAddress, raw,
-		tr.AskAddress, tr.Duplicate, tr.AskLabel, "Биржа\n" + raw, "1/1", "Биржа", tr.AskRemove,
-		"Биржа", tr.AskRemove, tr.Removed, tr.Missing, tr.Empty}
+	named := "Биржа\n" + friendly
+	confirm := tr.AskRemove + "\n\n" + named
+	want := []string{tr.Empty, tr.AskAddress, tr.Empty, tr.AskAddress, tr.InvalidAddress, friendly,
+		tr.AskAddress, tr.Duplicate, tr.AskLabel + "\n\n" + friendly, named, "1/1", named, confirm,
+		named, confirm, tr.Removed, tr.Missing, tr.Empty}
 	if len(replies) != len(want) {
 		t.Fatalf("unexpected replies: %v", replies)
 	}
 	for i, part := range want {
-		if !strings.Contains(replies[i], part) || strings.Contains(replies[i], "private input") {
+		if !strings.Contains(replies[i], part) || strings.Contains(replies[i], "private input") || strings.Contains(replies[i], raw) {
 			t.Errorf("reply %d: %q, want %q", i, replies[i], part)
 		}
+	}
+	if !strings.Contains(keyboards[10], "Биржа · UQAAAAAA…AAAJKZ") {
+		t.Error("expected abbreviated user-friendly address in wallet list")
 	}
 	if !strings.Contains(keyboards[10], "view:7") || strings.Contains(keyboards[10], `"add"`) || !strings.Contains(keyboards[12], "confirm:7") {
 		t.Error("invalid wallet actions")

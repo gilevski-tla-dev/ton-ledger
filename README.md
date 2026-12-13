@@ -21,7 +21,9 @@ The bot uses [long polling](https://core.telegram.org/bots/api#getupdates). Run 
 1. Send `/wallets` in a private chat or open **My wallets** from `/start`.
 2. Tap **Add address** and send only a public address. Never send a seed phrase or private key. Use **Cancel** or `/cancel` to stop. Prompts expire after five minutes.
 3. Choose **Rename** and send a name of 1–40 printable characters. Each user has a separate name for the same address.
-4. Open the list again and select an entry to view the full raw address. Choose **Remove from list** and confirm to remove your subscription. This only changes your list.
+4. Open the list again and select an entry to view the full user-friendly address. Choose **Remove from list** and confirm to remove your subscription. This only changes your list.
+
+Telegram displays saved addresses in URL-safe, non-bounceable form (`UQ…` for workchain 0 and `Uf…` for workchain -1). Even if you added an `EQ…` or raw address, the displayed address identifies the same account. PostgreSQL keeps the raw address for duplicate detection.
 
 The bot accepts raw addresses on workchains 0 and -1 and checksummed user-friendly addresses in standard or URL-safe Base64. It treats raw addresses as mainnet and rejects test-only flags. Different formats of one address count once. Validation is local and does not check whether an account is active.
 

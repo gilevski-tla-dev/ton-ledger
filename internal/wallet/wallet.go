@@ -21,8 +21,8 @@ var (
 )
 
 type Wallet struct {
-	ID      int64 // Subscription ID, never the shared address ID.
-	Address string
+	ID      int64  // Subscription ID, never the shared address ID.
+	Address string // Canonical raw address used for storage and duplicate checks.
 	Label   string
 }
 
@@ -39,10 +39,7 @@ type Store interface {
 func Normalize(input string) (string, error) {
 	s := strings.TrimSpace(input)
 	if wc, hash, ok := strings.Cut(s, ":"); ok {
-		if (wc != "0" && wc != "-1") || len(hash) != 64 {
-			return "", ErrAddress
-		}
-		if _, err := hex.DecodeString(hash); err != nil {
+		if _, err := rawAccount(wc, hash); err != nil {
 			return "", ErrAddress
 		}
 		return wc + ":" + strings.ToLower(hash), nil
@@ -66,6 +63,31 @@ func Normalize(input string) (string, error) {
 	default:
 		return "", ErrAddress
 	}
+}
+
+func rawAccount(wc, hash string) ([]byte, error) {
+	if (wc != "0" && wc != "-1") || len(hash) != 64 {
+		return nil, ErrAddress
+	}
+	return hex.DecodeString(hash)
+}
+
+// DisplayAddress encodes a stored address in the URL-safe, non-bounceable
+// mainnet format. The original bounce flag is not part of the stored key.
+func (w Wallet) DisplayAddress() string {
+	wc, hash, _ := strings.Cut(w.Address, ":")
+	account, err := rawAccount(wc, hash)
+	if err != nil {
+		return "—"
+	}
+	var data [36]byte
+	data[0] = 0x51
+	if wc == "-1" {
+		data[1] = 0xff
+	}
+	copy(data[2:34], account)
+	binary.BigEndian.PutUint16(data[34:], crc16(data[:34]))
+	return base64.RawURLEncoding.EncodeToString(data[:])
 }
 
 // CRC-16/XMODEM, polynomial 0x1021 and initial value zero.

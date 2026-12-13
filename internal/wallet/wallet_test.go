@@ -47,6 +47,26 @@ func TestNormalize(t *testing.T) {
 	}
 }
 
+func TestDisplayAddress(t *testing.T) {
+	const hash = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+	for raw, want := range map[string]string{
+		"0:" + hash:  "UQAAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eH0Bm",
+		"-1:" + hash: "Uf8AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eH78u",
+	} {
+		item := Wallet{Address: raw}
+		got := item.DisplayAddress()
+		if got != want {
+			t.Errorf("display address = %q, want %q", got, want)
+		}
+		if key, err := Normalize(got); err != nil || key != raw {
+			t.Errorf("round trip = %q, %v", key, err)
+		}
+	}
+	if got := (Wallet{Address: "1:" + hash}).DisplayAddress(); got != "—" {
+		t.Errorf("invalid workchain produced %q", got)
+	}
+}
+
 func TestLabel(t *testing.T) {
 	name := strings.Repeat("Я", 40)
 	if got, err := Label(" " + name + " "); err != nil || got != name {

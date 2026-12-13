@@ -109,7 +109,7 @@ func (h *handlers) walletOperation(ctx context.Context, user int64, t i18n.Messa
 		}
 		switch op {
 		case "rename":
-			return ask(t, id, t.AskLabel+"\n\n"+item.Address), nil
+			return ask(t, id, t.AskLabel+"\n\n"+item.DisplayAddress()), nil
 		case "remove":
 			return buttons(t.AskRemove+"\n\n"+description(item),
 				button(t.Confirm, "confirm:"+arg), button(t.Cancel, "view:"+arg)), nil
@@ -145,10 +145,11 @@ func notice(t i18n.Messages, text string) screen {
 }
 
 func description(item wallet.Wallet) string {
+	address := item.DisplayAddress()
 	if item.Label == "" {
-		return item.Address
+		return address
 	}
-	return item.Label + "\n" + item.Address
+	return item.Label + "\n" + address
 }
 
 func details(t i18n.Messages, item wallet.Wallet) screen {
@@ -168,7 +169,10 @@ func list(t i18n.Messages, items []wallet.Wallet, page int64, limit int) screen 
 	result := buttons(title)
 	rows := &result.keyboard.InlineKeyboard
 	for _, item := range items[start:min(start+size, len(items))] {
-		name := item.Address[:8] + "…" + item.Address[len(item.Address)-6:]
+		name := item.DisplayAddress()
+		if len(name) > 14 {
+			name = name[:8] + "…" + name[len(name)-6:]
+		}
 		if item.Label != "" {
 			name = item.Label + " · " + name
 		}
