@@ -18,6 +18,12 @@ Each addition runs in a read-committed transaction. A row lock on the user seria
 
 The bot keeps a pending address or rename prompt in memory per private chat for up to five minutes. It stores only the operation and subscription ID. A menu action, cancellation or restart clears the prompt. Telegram buttons reference subscription IDs so an old confirmation cannot remove a newly created subscription for the same address.
 
+## Native TON balances
+
+The balance button contains a subscription ID. The handler resolves it against the current Telegram user before calling the [TON Center client](../internal/toncenter/client.go). A request to `GET /api/v3/accountStates` asks for one account with `include_boc=false`. The client checks the returned address, bounds the response body and reads integer nanotons without floating-point conversion. An explicit zero, an empty account list, throttling and a failed lookup have distinct outcomes.
+
+The card shows the UTC time when the bot received the result. It does not persist balances. The three-second handler deadline covers the database and provider calls. Anonymous requests share a per-process limit of one per second. The optional key travels in the `X-API-Key` header. The client refuses redirects and does not expose raw API errors.
+
 ## Planned monitoring
 
 ### Event processing

@@ -13,6 +13,7 @@ import (
 
 type Config struct {
 	TelegramBotToken  string
+	TONCenterAPIKey   string
 	PostgresPassword  string
 	PostgresPort      uint16
 	Environment       string
@@ -49,11 +50,17 @@ func Load() (Config, error) {
 		PostgresPort:      uint16(port),
 		PostgresPassword:  get("POSTGRES_PASSWORD", ""),
 		TelegramBotToken:  get("TELEGRAM_BOT_TOKEN", ""),
+		TONCenterAPIKey:   get("TONCENTER_API_KEY", ""),
 		Environment:       get("APP_ENV", "development"),
 		DefaultSpamFilter: get("DEFAULT_SPAM_FILTER", "moderate"),
 	}
 	if cfg.TelegramBotToken != "" && !tokenPattern.MatchString(cfg.TelegramBotToken) {
 		return Config{}, errors.New("invalid TELEGRAM_BOT_TOKEN format")
+	}
+	for _, r := range cfg.TONCenterAPIKey {
+		if r < 33 || r > 126 {
+			return Config{}, errors.New("invalid TONCENTER_API_KEY format")
+		}
 	}
 	switch cfg.Environment {
 	case "development", "test", "production":

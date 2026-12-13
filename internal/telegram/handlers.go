@@ -23,11 +23,17 @@ type Store interface {
 	SetLanguage(context.Context, int64, i18n.Language) error
 }
 
+// BalanceProvider receives only a public address from a verified subscription.
+type BalanceProvider interface {
+	Balance(ctx context.Context, address string) (wallet.NanoTON, error)
+}
+
 type handlers struct {
-	logger  *slog.Logger
-	users   Store
-	limit   int
-	pending sync.Map // chat ID -> *prompt
+	balances BalanceProvider
+	logger   *slog.Logger
+	users    Store
+	limit    int
+	pending  sync.Map // chat ID -> *prompt
 }
 
 func (h *handlers) register(b *bot.Bot, q *queues) {

@@ -156,7 +156,7 @@ func TestPollingStopsOnSetupError(t *testing.T) {
 			})}
 			ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 			defer cancel()
-			err := run(ctx, "1234:fake-secret", slog.New(slog.NewTextHandler(&logs, nil)), client, &testUsers{}, 10)
+			err := run(ctx, "1234:fake-secret", slog.New(slog.NewTextHandler(&logs, nil)), client, &testUsers{}, 10, nil)
 			if err == nil || strings.Contains(err.Error()+logs.String(), "fake-secret") {
 				t.Fatal("expected a safe setup error")
 			}
@@ -224,7 +224,7 @@ func TestPollingDispatchAndShutdown(t *testing.T) {
 			return nil, errors.New("unexpected request")
 		}
 	})}
-	err := run(ctx, "1234:fake-secret", slog.Default(), client, &testUsers{}, 10)
+	err := run(ctx, "1234:fake-secret", slog.Default(), client, &testUsers{}, 10, nil)
 	if err != nil || ctx.Err() != context.Canceled || polls != 2 {
 		t.Fatalf("polls=%d, ctx=%v, error=%v", polls, ctx.Err(), err)
 	}

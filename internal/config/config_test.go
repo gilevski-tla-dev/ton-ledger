@@ -41,6 +41,20 @@ func TestLoadOverrides(t *testing.T) {
 	}
 }
 
+func TestTONCenterKey(t *testing.T) {
+	t.Chdir(t.TempDir())
+	clearSettings(t)
+	writeDotEnv(t, "TONCENTER_API_KEY=test-key\n")
+	cfg, err := Load()
+	if err != nil || cfg.TONCenterAPIKey != "test-key" {
+		t.Fatal("could not load TON Center key")
+	}
+	t.Setenv("TONCENTER_API_KEY", "secret\nheader")
+	if _, err := Load(); err == nil || strings.Contains(err.Error(), "secret") {
+		t.Fatal("expected sanitized key error")
+	}
+}
+
 func TestTelegramToken(t *testing.T) {
 	t.Chdir(t.TempDir())
 	clearSettings(t)
@@ -98,7 +112,7 @@ func writeDotEnv(t *testing.T, data string) {
 
 func clearSettings(t *testing.T) {
 	t.Helper()
-	for _, key := range []string{"APP_ENV", "LOG_LEVEL", "MAX_WALLETS_PER_USER", "DEFAULT_SPAM_FILTER", "TELEGRAM_BOT_TOKEN", "POSTGRES_PORT", "POSTGRES_PASSWORD"} {
+	for _, key := range []string{"APP_ENV", "LOG_LEVEL", "MAX_WALLETS_PER_USER", "DEFAULT_SPAM_FILTER", "TELEGRAM_BOT_TOKEN", "TONCENTER_API_KEY", "POSTGRES_PORT", "POSTGRES_PASSWORD"} {
 		t.Setenv(key, "")
 		if err := os.Unsetenv(key); err != nil {
 			t.Fatal(err)

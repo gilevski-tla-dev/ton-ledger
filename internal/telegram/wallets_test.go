@@ -74,6 +74,12 @@ func (s *testWallets) RemoveWallet(ctx context.Context, user, id int64) error {
 	return nil
 }
 
+type balanceFunc func(context.Context, string) (wallet.NanoTON, error)
+
+func (f balanceFunc) Balance(ctx context.Context, address string) (wallet.NanoTON, error) {
+	return f(ctx, address)
+}
+
 func TestWalletConversation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
@@ -97,7 +103,19 @@ func TestWalletConversation(t *testing.T) {
 	}
 	users := &testWallets{}
 	users.langs.Store(int64(42), i18n.Russian)
-	h := handlers{logger: slog.Default(), users: users, limit: 1}
+	raw := "0:" + strings.Repeat("0", 64)
+	lookups := 0
+	provider := balanceFunc(func(ctx context.Context, address string) (wallet.NanoTON, error) {
+		if address != raw {
+			t.Error("wrong balance address")
+		}
+		if _, ok := ctx.Deadline(); !ok {
+			t.Error("missing balance timeout")
+		}
+		lookups++
+		return wallet.NanoTON(lookups) * 1_000_000_001, nil
+	})
+	h := handlers{logger: slog.Default(), users: users, limit: 1, balances: provider}
 	q := newQueues(ctx)
 	h.register(b, q)
 	chat := models.Chat{ID: 42, Type: models.ChatTypePrivate}
@@ -109,7 +127,6 @@ func TestWalletConversation(t *testing.T) {
 		cb.Message.Message = &models.Message{ID: 88, Chat: chat}
 		b.ProcessUpdate(ctx, &models.Update{CallbackQuery: cb})
 	}
-	raw := "0:" + strings.Repeat("0", 64)
 	const friendly = "UQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJKZ"
 	send("/wallets")
 	tap("add")
@@ -126,9 +143,12 @@ func TestWalletConversation(t *testing.T) {
 	tap("view:7")
 	tap("remove:7")
 	tap("view:7")
+	tap("balance:7")
+	tap("balance:7")
 	tap("remove:7")
 	tap("confirm:7")
 	tap("confirm:7")
+	tap("balance:7")
 	tap("wallets")
 	q.close()
 	tr := i18n.For(i18n.Russian)
@@ -136,7 +156,8 @@ func TestWalletConversation(t *testing.T) {
 	confirm := tr.AskRemove + "\n\n" + named
 	want := []string{tr.Empty, tr.AskAddress, tr.Empty, tr.AskAddress, tr.InvalidAddress, friendly,
 		tr.AskAddress, tr.Duplicate, tr.AskLabel + "\n\n" + friendly, named, "1/1", named, confirm,
-		named, confirm, tr.Removed, tr.Missing, tr.Empty}
+		named, named + "\n\nБаланс · 1.000000001 TON", "Баланс · 2.000000002 TON",
+		confirm, tr.Removed, tr.Missing, tr.Missing, tr.Empty}
 	if len(replies) != len(want) {
 		t.Fatalf("unexpected replies: %v", replies)
 	}
@@ -150,6 +171,9 @@ func TestWalletConversation(t *testing.T) {
 	}
 	if !strings.Contains(keyboards[10], "view:7") || strings.Contains(keyboards[10], `"add"`) || !strings.Contains(keyboards[12], "confirm:7") {
 		t.Error("invalid wallet actions")
+	}
+	if lookups != 2 || !strings.Contains(keyboards[11], "balance:7") || !strings.Contains(keyboards[14], tr.RefreshBalance) || !strings.Contains(replies[14], "UTC") {
+		t.Error("unexpected balance requests or actions")
 	}
 	if users.adds != 3 || users.renames != 1 || users.removes != 1 {
 		t.Errorf("writes: %d %d %d", users.adds, users.renames, users.removes)
@@ -166,5 +190,44 @@ func TestWalletPages(t *testing.T) {
 	last := list(tr, items, 999, 10).keyboard.InlineKeyboard
 	if first[8][0].CallbackData != "page:1" || last[0][0].CallbackData != "view:9" || last[1][0].CallbackData != "page:0" {
 		t.Error("missing wallet or page navigation")
+	}
+}
+
+func TestBalanceVisibility(t *testing.T) {
+	item := wallet.Wallet{ID: 7, Address: "0:" + strings.Repeat("1", 64), Label: "Wallet"}
+	users := &testWallets{item: item}
+	tr := i18n.For(i18n.English)
+	for _, tc := range []struct {
+		user int64
+		err  error
+		want string
+	}{
+		{43, nil, tr.Missing},
+		{42, nil, "Balance · 0 TON"},
+		{42, wallet.ErrRateLimited, tr.BalanceLimited},
+		{42, wallet.ErrNoBalanceData, tr.BalanceMissing},
+		{42, context.DeadlineExceeded, tr.BalanceUnavailable},
+	} {
+		calls := 0
+		h := handlers{users: users, balances: balanceFunc(func(context.Context, string) (wallet.NanoTON, error) {
+			calls++
+			return 0, tc.err
+		})}
+		page, err := h.render(t.Context(), tc.user, "balance:7", nil, "")
+		if err != nil || !strings.Contains(page.text, tc.want) {
+			t.Fatalf("expected %q, got %q (%v)", tc.want, page.text, err)
+		}
+		if tc.user != 42 {
+			if calls != 0 || strings.Contains(page.text, item.DisplayAddress()) {
+				t.Error("foreign subscription exposed")
+			}
+			continue
+		}
+		if calls != 1 || page.keyboard.InlineKeyboard[0][0].CallbackData != "balance:7" {
+			t.Error("expected a refresh button")
+		}
+		if tc.err != nil && strings.Contains(page.text, "0 TON") {
+			t.Error("error presented as zero balance")
+		}
 	}
 }

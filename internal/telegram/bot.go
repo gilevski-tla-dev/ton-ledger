@@ -13,15 +13,15 @@ import (
 )
 
 // Run polls Telegram until cancellation or a permanent setup error.
-func Run(ctx context.Context, token string, logger *slog.Logger, users Store, limit int) error {
+func Run(ctx context.Context, token string, logger *slog.Logger, users Store, limit int, balances BalanceProvider) error {
 	client := &http.Client{
 		Timeout:       40 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return run(ctx, token, logger, client, users, limit)
+	return run(ctx, token, logger, client, users, limit, balances)
 }
 
-func run(parent context.Context, token string, logger *slog.Logger, client *http.Client, users Store, limit int) error {
+func run(parent context.Context, token string, logger *slog.Logger, client *http.Client, users Store, limit int, balances BalanceProvider) error {
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 
@@ -48,7 +48,7 @@ func run(parent context.Context, token string, logger *slog.Logger, client *http
 	if err != nil {
 		return errors.New("cannot initialize Telegram bot")
 	}
-	h := &handlers{logger: logger, users: users, limit: limit}
+	h := &handlers{logger: logger, users: users, limit: limit, balances: balances}
 	queues := newQueues(ctx)
 	h.register(b, queues)
 	logger.Info("Starting Telegram long polling")

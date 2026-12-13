@@ -13,6 +13,7 @@ import (
 	"github.com/gilevski-tla-dev/ton-ledger/internal/config"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/storage"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/telegram"
+	"github.com/gilevski-tla-dev/ton-ledger/internal/toncenter"
 )
 
 func main() {
@@ -66,5 +67,5 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, migrateOnl
 	if migrateOnly {
 		return nil
 	}
-	return telegram.Run(ctx, cfg.TelegramBotToken, logger, store, cfg.MaxWalletsPerUser)
+	return telegram.Run(ctx, cfg.TelegramBotToken, logger, store, cfg.MaxWalletsPerUser, toncenter.New(cfg.TONCenterAPIKey))
 }
