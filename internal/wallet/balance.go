@@ -19,3 +19,20 @@ func (n NanoTON) String() string {
 	decimal := fmt.Sprintf("%d.%09d", uint64(n)/unit, uint64(n)%unit)
 	return strings.TrimRight(strings.TrimRight(decimal, "0"), ".") + " TON"
 }
+
+// Jetton amounts are decimal strings because token balances can exceed uint64.
+// BaseUnits indicates that the provider did not supply usable decimal metadata.
+type Jetton struct {
+	Master    string
+	Symbol    string
+	Amount    string
+	BaseUnits bool
+}
+
+type JettonPage struct {
+	Tokens          []Jetton
+	More            bool
+	Hidden          int
+	USDT            string
+	USDTUnavailable bool
+}

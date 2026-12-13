@@ -26,6 +26,7 @@ type Store interface {
 // BalanceProvider receives only a public address from a verified subscription.
 type BalanceProvider interface {
 	Balance(ctx context.Context, address string) (wallet.NanoTON, error)
+	Jettons(ctx context.Context, address string, page int) (wallet.JettonPage, error)
 }
 
 type handlers struct {
@@ -94,7 +95,8 @@ func (h *handlers) show(ctx context.Context, b *bot.Bot, id int64, messageID int
 }
 
 func (h *handlers) display(ctx context.Context, b *bot.Bot, id int64, messageID int, action string, p *prompt, text string) {
-	queryCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	// A wallet card can require three paced mainnet requests.
+	queryCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	page, err := h.render(queryCtx, id, action, p, text)
 	cancel()
 	if err != nil {
@@ -109,7 +111,7 @@ func (h *handlers) display(ctx context.Context, b *bot.Bot, id int64, messageID 
 		sent = h.send(ctx, b, id, page)
 	} else {
 		sent = h.deliver(ctx, "editMessageText", func() error {
-			_, err := b.EditMessageText(ctx, &bot.EditMessageTextParams{ChatID: id, MessageID: messageID, Text: page.text, ReplyMarkup: page.keyboard})
+			_, err := b.EditMessageText(ctx, &bot.EditMessageTextParams{ChatID: id, MessageID: messageID, Text: page.text, ParseMode: page.mode, ReplyMarkup: page.keyboard})
 			return err
 		})
 	}
@@ -140,7 +142,7 @@ func (h *handlers) render(ctx context.Context, id int64, action string, p *promp
 
 func (h *handlers) send(ctx context.Context, b *bot.Bot, id int64, page screen) bool {
 	return h.deliver(ctx, "sendMessage", func() error {
-		params := &bot.SendMessageParams{ChatID: id, Text: page.text}
+		params := &bot.SendMessageParams{ChatID: id, Text: page.text, ParseMode: page.mode}
 		if page.keyboard != nil {
 			params.ReplyMarkup = page.keyboard
 		}

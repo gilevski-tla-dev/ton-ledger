@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/gilevski-tla-dev/ton-ledger/internal/wallet"
 )
@@ -43,7 +44,9 @@ func TestBalance(t *testing.T) {
 		if err != nil || amount != 10760137794640 || amount.String() != "10760.13779464 TON" {
 			t.Fatalf("balance = %s, error %v", amount, err)
 		}
-		_, err = c.Balance(t.Context(), zero)
+		limited, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
+		_, err = c.Balance(limited, zero)
+		cancel()
 		if key == "" && (err != wallet.ErrRateLimited || calls != 1) {
 			t.Error("anonymous rate limit ignored")
 		}

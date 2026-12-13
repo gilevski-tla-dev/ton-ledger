@@ -118,7 +118,7 @@ func TestConversation(t *testing.T) {
 		}
 		if c.chat == "43" {
 			other++
-			if c.method != "sendMessage" || first.Text != "Source code" || first.URL == "" {
+			if c.method != "sendMessage" || first.Text != "💻 Source code" || first.URL == "" {
 				t.Error("language leaked between chats")
 			}
 			continue
@@ -134,10 +134,10 @@ func TestConversation(t *testing.T) {
 	want := []string{
 		"sendMessage Русский lang:ru",
 		"ack a", "editMessageText 88 English lang:en",
-		"sendMessage Исходный код",
+		"sendMessage 💻 Исходный код",
 		"ack b", "editMessageText 89 English lang:en",
 		"ack c", "editMessageText 89 Русский lang:ru",
-		"ack d", "editMessageText 89 Source code",
+		"ack d", "editMessageText 89 💻 Source code",
 		"ack e", "ack f", "ack g",
 	}
 	if other != 1 || strings.Join(actions, "|") != strings.Join(want, "|") {

@@ -16,7 +16,7 @@ import (
 	"github.com/gilevski-tla-dev/ton-ledger/internal/wallet"
 )
 
-var walletAction = regexp.MustCompile(`^(wallets|add|page:[0-9]+|(view|balance|rename|remove|confirm):[1-9][0-9]*)$`)
+var walletAction = regexp.MustCompile(`^(wallets|add|page:[0-9]+|jettons:[1-9][0-9]*:[0-9]{1,9}|(view|balance|rename|remove|confirm):[1-9][0-9]*)$`)
 
 // A zero ID asks for an address. Otherwise the next message names a subscription.
 type prompt struct {
@@ -72,7 +72,7 @@ func (h *handlers) walletOperation(ctx context.Context, user int64, t i18n.Messa
 			if err != nil {
 				return screen{}, err
 			}
-			return details(t, item, ""), nil
+			return h.balancePage(ctx, t, item), nil
 		}
 		if err := h.users.RenameWallet(ctx, user, p.renameID, text); err != nil {
 			return screen{}, err
@@ -80,6 +80,16 @@ func (h *handlers) walletOperation(ctx context.Context, user int64, t i18n.Messa
 		action = fmt.Sprintf("view:%d", p.renameID)
 	}
 	op, arg, hasID := strings.Cut(action, ":")
+	var tokenPage int
+	if op == "jettons" {
+		var n string
+		arg, n, _ = strings.Cut(arg, ":")
+		var err error
+		tokenPage, err = strconv.Atoi(n)
+		if err != nil || tokenPage < 0 {
+			return screen{}, wallet.ErrNotFound
+		}
+	}
 	var id int64
 	if hasID {
 		var err error
@@ -102,21 +112,21 @@ func (h *handlers) walletOperation(ctx context.Context, user int64, t i18n.Messa
 			return screen{}, err
 		}
 		return notice(t, t.Removed), nil
-	case "view", "balance", "rename", "remove":
+	case "view", "balance", "rename", "remove", "jettons":
 		item, err := h.users.GetWallet(ctx, user, id)
 		if err != nil {
 			return screen{}, err
 		}
 		switch op {
-		case "balance":
-			return h.balancePage(ctx, t, item), nil
+		case "jettons":
+			return h.tokenPage(ctx, t, item, tokenPage), nil
 		case "rename":
 			return ask(t, id, t.AskLabel+"\n\n"+item.DisplayAddress()), nil
 		case "remove":
 			return buttons(t.AskRemove+"\n\n"+description(item),
 				button(t.Confirm, "confirm:"+arg), button(t.Cancel, "view:"+arg)), nil
 		default:
-			return details(t, item, ""), nil
+			return h.balancePage(ctx, t, item), nil
 		}
 	}
 	return screen{}, wallet.ErrNotFound
@@ -152,37 +162,6 @@ func description(item wallet.Wallet) string {
 		return address
 	}
 	return item.Label + "\n" + address
-}
-
-func (h *handlers) balancePage(ctx context.Context, t i18n.Messages, item wallet.Wallet) screen {
-	amount, err := h.balances.Balance(ctx, item.Address)
-	var status string
-	switch {
-	case err == nil:
-		status = fmt.Sprintf("%s · %s\n%s · %s UTC", t.Balance, amount, t.Checked, time.Now().UTC().Format("2006-01-02 15:04:05"))
-	case errors.Is(err, wallet.ErrRateLimited):
-		status = t.BalanceLimited
-	case errors.Is(err, wallet.ErrNoBalanceData):
-		status = t.BalanceMissing
-	default:
-		status = t.BalanceUnavailable
-	}
-	return details(t, item, status)
-}
-
-func details(t i18n.Messages, item wallet.Wallet, status string) screen {
-	id := strconv.FormatInt(item.ID, 10)
-	text := description(item)
-	action := t.ShowBalance
-	if status != "" {
-		text += "\n\n" + status
-		action = t.RefreshBalance
-	}
-	return buttons(text,
-		button(action, "balance:"+id),
-		button(t.Rename, "rename:"+id),
-		button(t.Remove, "remove:"+id),
-		button(t.Wallets, "wallets"))
 }
 
 func list(t i18n.Messages, items []wallet.Wallet, page int64, limit int) screen {

@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"path"
@@ -80,11 +81,16 @@ func (f balanceFunc) Balance(ctx context.Context, address string) (wallet.NanoTO
 	return f(ctx, address)
 }
 
+func (f balanceFunc) Jettons(context.Context, string, int) (wallet.JettonPage, error) {
+	return wallet.JettonPage{USDT: "5.25"}, nil
+}
+
 func TestWalletConversation(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	var replies []string
 	var keyboards []string
+	var modes []string
 	client := &http.Client{Transport: transport(func(r *http.Request) (*http.Response, error) {
 		defer r.Body.Close()
 		if path.Base(r.URL.Path) == "answerCallbackQuery" {
@@ -95,6 +101,7 @@ func TestWalletConversation(t *testing.T) {
 		}
 		replies = append(replies, r.FormValue("text"))
 		keyboards = append(keyboards, r.FormValue("reply_markup"))
+		modes = append(modes, r.FormValue("parse_mode"))
 		return response(200, `{"ok":true,"result":{"message_id":88,"date":1,"chat":{"id":42,"type":"private"}}}`)
 	})}
 	b, err := bot.New("1234:fake-secret", bot.WithSkipGetMe(), bot.WithHTTPClient(time.Second, client), bot.WithNotAsyncHandlers())
@@ -152,11 +159,11 @@ func TestWalletConversation(t *testing.T) {
 	tap("wallets")
 	q.close()
 	tr := i18n.For(i18n.Russian)
-	named := "Биржа\n" + friendly
-	confirm := tr.AskRemove + "\n\n" + named
+	named := "💎 <b>Биржа</b>\n<code>" + friendly + "</code>"
+	confirm := tr.AskRemove + "\n\nБиржа\n" + friendly
 	want := []string{tr.Empty, tr.AskAddress, tr.Empty, tr.AskAddress, tr.InvalidAddress, friendly,
 		tr.AskAddress, tr.Duplicate, tr.AskLabel + "\n\n" + friendly, named, "1/1", named, confirm,
-		named, named + "\n\nБаланс · 1.000000001 TON", "Баланс · 2.000000002 TON",
+		named, named + "\n\n💰 <b>Баланс</b>\n5.000000005 TON", "💰 <b>Баланс</b>\n6.000000006 TON",
 		confirm, tr.Removed, tr.Missing, tr.Missing, tr.Empty}
 	if len(replies) != len(want) {
 		t.Fatalf("unexpected replies: %v", replies)
@@ -172,7 +179,34 @@ func TestWalletConversation(t *testing.T) {
 	if !strings.Contains(keyboards[10], "view:7") || strings.Contains(keyboards[10], `"add"`) || !strings.Contains(keyboards[12], "confirm:7") {
 		t.Error("invalid wallet actions")
 	}
-	if lookups != 2 || !strings.Contains(keyboards[11], "balance:7") || !strings.Contains(keyboards[14], tr.RefreshBalance) || !strings.Contains(replies[14], "UTC") {
+	// Adding, renaming, opening and returning from delete confirmation all show balances.
+	for _, i := range []int{5, 9, 11, 13, 14, 15} {
+		if modes[i] != "HTML" || !strings.Contains(replies[i], "💰 <b>Баланс</b>") || !strings.Contains(replies[i], "5.25 USDT") || !strings.Contains(keyboards[i], tr.RefreshBalance) || strings.Contains(keyboards[i], "Показать баланс") {
+			t.Errorf("missing automatic balances at %d: %s", i, replies[i])
+		}
+	}
+	var markup models.InlineKeyboardMarkup
+	if err := json.Unmarshal([]byte(keyboards[5]), &markup); err != nil {
+		t.Fatal(err)
+	}
+	rows := markup.InlineKeyboard
+	if len(rows) != 3 || len(rows[0]) != 2 || len(rows[1]) != 2 || len(rows[2]) != 1 {
+		t.Fatalf("expected 2/2/1 keyboard: %v", rows)
+	}
+	for _, expected := range []struct {
+		row, col      int
+		title, action string
+	}{
+		{0, 0, "🔄 Обновить", "balance:7"}, {0, 1, "🪙 Токены", "jettons:7:0"},
+		{1, 0, "✏️ Название", "rename:7"}, {1, 1, "🗑 Удалить", "remove:7"},
+		{2, 0, "⬅️ Мои кошельки", "wallets"},
+	} {
+		b := rows[expected.row][expected.col]
+		if b.Text != expected.title || b.CallbackData != expected.action {
+			t.Errorf("wrong button %v", b)
+		}
+	}
+	if lookups != 6 || !strings.Contains(keyboards[11], "balance:7") || !strings.Contains(keyboards[14], tr.RefreshBalance) || !strings.Contains(replies[14], "UTC") {
 		t.Error("unexpected balance requests or actions")
 	}
 	if users.adds != 3 || users.renames != 1 || users.removes != 1 {
@@ -203,7 +237,7 @@ func TestBalanceVisibility(t *testing.T) {
 		want string
 	}{
 		{43, nil, tr.Missing},
-		{42, nil, "Balance · 0 TON"},
+		{42, nil, "💰 <b>Balance</b>\n0 TON"},
 		{42, wallet.ErrRateLimited, tr.BalanceLimited},
 		{42, wallet.ErrNoBalanceData, tr.BalanceMissing},
 		{42, context.DeadlineExceeded, tr.BalanceUnavailable},
@@ -226,8 +260,96 @@ func TestBalanceVisibility(t *testing.T) {
 		if calls != 1 || page.keyboard.InlineKeyboard[0][0].CallbackData != "balance:7" {
 			t.Error("expected a refresh button")
 		}
-		if tc.err != nil && strings.Contains(page.text, "0 TON") {
+		if tc.err != nil && (strings.Contains(page.text, "0 TON") || !strings.Contains(page.text, "5.25 USDT")) {
 			t.Error("error presented as zero balance")
 		}
+	}
+}
+
+type tokenProvider struct {
+	balanceFunc
+	pages []int
+}
+
+func (p *tokenProvider) Jettons(_ context.Context, _ string, page int) (wallet.JettonPage, error) {
+	p.pages = append(p.pages, page)
+	if page == 2 {
+		return wallet.JettonPage{}, context.DeadlineExceeded
+	}
+	return wallet.JettonPage{Tokens: []wallet.Jetton{{Symbol: "PI", Amount: "1.53", Master: "0:" + strings.Repeat("3", 64)}}, More: true}, nil
+}
+
+func TestTokenNavigationAndIsolation(t *testing.T) {
+	users := &testWallets{item: wallet.Wallet{ID: 7, Address: "0:" + strings.Repeat("1", 64)}}
+	provider := &tokenProvider{balanceFunc: func(context.Context, string) (wallet.NanoTON, error) { return 1_000_000_000, nil }}
+	h := handlers{users: users, balances: provider}
+	tr := i18n.For(i18n.English)
+	for _, tc := range []struct {
+		user                 int64
+		action, want, button string
+	}{
+		{43, "jettons:7:1", tr.Missing, "wallets"},
+		{42, "jettons:8:1", tr.Missing, "wallets"},
+		{42, "view:7", "💰 <b>Balance</b>\n1 TON", "jettons:7:0"},
+		{42, "jettons:7:0", "1.53 PI", "jettons:7:1"},
+		{42, "jettons:7:1", "1.53 PI", "jettons:7:2"},
+		{42, "jettons:7:2", tr.TokenError, "jettons:7:1"},
+	} {
+		if !walletAction.MatchString(tc.action) {
+			t.Fatalf("unroutable callback %q", tc.action)
+		}
+		page, err := h.render(t.Context(), tc.user, tc.action, nil, "")
+		if err != nil || !strings.Contains(page.text, tc.want) {
+			t.Fatalf("%s: %q, %v", tc.action, page.text, err)
+		}
+		found := false
+		for _, row := range page.keyboard.InlineKeyboard {
+			for _, b := range row {
+				if b.CallbackData == tc.button {
+					found = true
+				}
+			}
+		}
+		if !found {
+			t.Errorf("missing %s", tc.button)
+		}
+	}
+	if len(provider.pages) != 4 || provider.pages[0] != 0 || provider.pages[1] != 0 || provider.pages[2] != 1 || provider.pages[3] != 2 {
+		t.Errorf("unexpected requests: %v", provider.pages)
+	}
+}
+
+func TestTokenPreviewAndEscaping(t *testing.T) {
+	tr := i18n.For(i18n.Russian)
+	item := wallet.Wallet{Address: "0:" + strings.Repeat("0", 64), Label: "A <b> & B"}
+	if name := walletHeader(tr, item); !strings.Contains(name, "A &lt;b&gt; &amp; B") {
+		t.Fatal("unescaped wallet name")
+	}
+	portfolio := wallet.JettonPage{USDT: "90.05"}
+	for _, symbol := range []string{"NOT", "DOGS", "PI", "FOUR"} {
+		portfolio.Tokens = append(portfolio.Tokens, wallet.Jetton{Amount: "3", Symbol: symbol, Master: item.Address})
+	}
+	preview := tokenText(tr, portfolio, nil, true)
+	if !strings.Contains(preview, "90.05 USDT") || !strings.Contains(preview, "3 NOT\n3 DOGS\n3 PI") || strings.Contains(preview, "FOUR") || !strings.Contains(preview, tr.MoreTokens) {
+		t.Fatalf("bad preview %q", preview)
+	}
+	full := tokenText(tr, portfolio, nil, false)
+	if !strings.Contains(full, "3 FOUR") || !strings.Contains(full, item.Address) {
+		t.Fatalf("incomplete token page %q", full)
+	}
+}
+
+type unavailableTokens struct{ balanceFunc }
+
+func (unavailableTokens) Jettons(context.Context, string, int) (wallet.JettonPage, error) {
+	return wallet.JettonPage{}, context.DeadlineExceeded
+}
+
+func TestTONSurvivesJettonFailure(t *testing.T) {
+	tr := i18n.For(i18n.English)
+	h := handlers{balances: unavailableTokens{func(context.Context, string) (wallet.NanoTON, error) { return 1230000000, nil }}}
+	page := h.balancePage(t.Context(), tr, wallet.Wallet{ID: 1, Address: "0:" + strings.Repeat("0", 64)})
+	if !strings.Contains(page.text, "1.23 TON") || !strings.Contains(page.text, tr.TokenError) || strings.Contains(page.text, tr.NoTokens) {
+		t.Fatalf("partial result: %s", page.text)
 	}
 }

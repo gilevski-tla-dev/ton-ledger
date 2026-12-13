@@ -18,11 +18,13 @@ Each addition runs in a read-committed transaction. A row lock on the user seria
 
 The bot keeps a pending address or rename prompt in memory per private chat for up to five minutes. It stores only the operation and subscription ID. A menu action, cancellation or restart clears the prompt. Telegram buttons reference subscription IDs so an old confirmation cannot remove a newly created subscription for the same address.
 
-## Native TON balances
+## Automatic balances
 
-The balance button contains a subscription ID. The handler resolves it against the current Telegram user before calling the [TON Center client](../internal/toncenter/client.go). A request to `GET /api/v3/accountStates` asks for one account with `include_boc=false`. The client checks the returned address, bounds the response body and reads integer nanotons without floating-point conversion. An explicit zero, an empty account list, throttling and a failed lookup have distinct outcomes.
+Adding a wallet or opening its card loads balances automatically. Every callback resolves the subscription ID against the caller's Telegram ID before contacting [TON Center](../internal/toncenter/client.go). The list of saved addresses stays local. Refreshing a card repeats the lookups. The bot stores no balance history.
 
-The card shows the UTC time when the bot received the result. It does not persist balances. The three-second handler deadline covers the database and provider calls. Anonymous requests share a per-process limit of one per second. The optional key travels in the `X-API-Key` header. The client refuses redirects and does not expose raw API errors.
+The client checks the address in `GET /api/v3/accountStates` and the owner of each row in [GET /api/v3/jetton/wallets](https://docs.ton.org/api/v3/jettons/get-jetton-wallets). It uses integer nanotons and decimal strings for jetton quantities. The first page may trigger an additional query for the official USDT master if more rows exist. This keeps USDT visible without scanning every token. Token symbols are restricted to short plain text. The bot hides entries that TON Center flags as invalid, scam or NSFW.
+
+The seven-second handler deadline covers the database and provider calls. HTTP requests have a three-second timeout. Anonymous requests share one slot per second across chats. The optional key travels in the `X-API-Key` header. The client refuses redirects, bounds response sizes and omits raw errors. A failed lookup never substitutes a zero for missing data.
 
 ## Planned monitoring
 

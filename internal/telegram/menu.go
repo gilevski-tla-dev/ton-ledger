@@ -9,6 +9,7 @@ import (
 const sourceURL = "https://github.com/gilevski-tla-dev/ton-ledger"
 
 type screen struct {
+	mode     models.ParseMode
 	prompt   *prompt
 	text     string
 	keyboard *models.InlineKeyboardMarkup

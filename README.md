@@ -2,7 +2,7 @@
 
 A watch-only Telegram bot for tracking public TON addresses. The project aims to show balances, notify subscribers about transfers and swaps, and deliver daily summaries. It will never require seed phrases, private keys or transaction signing.
 
-**Status — v0.5.0 in progress.** Telegram users can save public TON mainnet addresses, rename them and remove them from their own list. PostgreSQL keeps each user's language and list across restarts. Native TON balances are available on demand. Jettons, NFTs, prices and notifications are planned. See the [roadmap](docs/roadmap.md).
+**Status — v0.5.0 in progress.** Telegram users can save public TON mainnet addresses, rename them and remove them from their own list. PostgreSQL keeps each user's language and list across restarts. Wallet cards show TON, USDT and other jetton balances automatically. NFTs, prices and notifications are planned. See the [roadmap](docs/roadmap.md).
 
 ## Run locally
 
@@ -21,17 +21,19 @@ The bot uses [long polling](https://core.telegram.org/bots/api#getupdates). Run 
 1. Send `/wallets` in a private chat or open **My wallets** from `/start`.
 2. Tap **Add address** and send only a public address. Never send a seed phrase or private key. Use **Cancel** or `/cancel` to stop. Prompts expire after five minutes.
 3. Choose **Rename** and send a name of 1–40 printable characters. Each user has a separate name for the same address.
-4. Open the list again and select an entry to view the full user-friendly address. Choose **Remove from list** and confirm to remove your subscription. This only changes your list.
+4. Open the list again and select an entry to view the full user-friendly address. Choose **Remove** and confirm to remove your subscription. This only changes your list.
 
 Telegram displays saved addresses in URL-safe, non-bounceable form (`UQ…` for workchain 0 and `Uf…` for workchain -1). Even if you added an `EQ…` or raw address, the displayed address identifies the same account. PostgreSQL keeps the raw address for duplicate detection.
 
 The bot accepts raw addresses on workchains 0 and -1 and checksummed user-friendly addresses in standard or URL-safe Base64. It treats raw addresses as mainnet and rejects test-only flags. Different formats of one address count once. Validation is local and does not check whether an account is active.
 
-## Check a TON balance
+## Wallet balances
 
-Open `/wallets`, select a wallet and tap **Show TON balance**. The card displays native TON and the time of the check in UTC. Tap **Refresh balance** for a new lookup. If the provider has no data or the request fails, the card explains the issue and offers another attempt.
+Add an address or select a wallet in `/wallets`. Its card automatically checks native TON and nonzero jetton balances. The preview puts USDT first and shows up to three other jettons. Tap **🪙 Tokens** to browse the full list and inspect master addresses. Tap **🔄 Refresh** to request fresh balances. If either lookup fails, the other result stays visible. The time of the check is shown in UTC.
 
-The bot sends the public address to [TON Center API v3](https://docs.ton.org/api/v3/accounts/get-account-states) only when you request a balance. It omits the Telegram ID and wallet name. Without an API key the bot allows one lookup per second across all chats. For more frequent requests set `TONCENTER_API_KEY` in the local `.env` and restart the bot.
+The bot sends the public address to [TON Center API v3](https://docs.ton.org/api/v3/accounts/get-account-states) when it opens or refreshes a wallet. It omits the Telegram ID and wallet name. Without an API key the bot spaces requests across all chats by at least one second. A card normally needs two requests and can require a third for USDT. For higher limits set `TONCENTER_API_KEY` in the local `.env` and restart the bot.
+
+USDT is identified by its [official master address](https://tether.to/en/supported-protocols/). Other tokens can share symbols. Check their master addresses before trusting token names. When decimal precision is unavailable, the bot explicitly labels the integer balance as base units.
 
 ## Local PostgreSQL
 

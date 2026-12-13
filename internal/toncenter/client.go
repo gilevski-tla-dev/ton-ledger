@@ -15,7 +15,7 @@ import (
 	"github.com/gilevski-tla-dev/ton-ledger/internal/wallet"
 )
 
-const endpoint = "https://toncenter.com/api/v3/accountStates"
+const endpoint = "https://toncenter.com/api/v3/"
 
 var errUnavailable = errors.New("TON Center balance unavailable")
 
@@ -38,18 +38,32 @@ func New(apiKey string) *Client {
 }
 
 // Anonymous requests share a one-request-per-second allowance across chats.
-func (c *Client) allow() bool {
+// Wait for the next slot so a wallet's second lookup can follow its first.
+func (c *Client) wait(ctx context.Context) error {
 	if c.key != "" {
-		return true
+		return ctx.Err()
 	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	now := time.Now()
-	if now.Before(c.nextPublicRequest) {
-		return false
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		c.mu.Lock()
+		delay := time.Until(c.nextPublicRequest)
+		if delay <= 0 {
+			c.nextPublicRequest = time.Now().Add(time.Second)
+			c.mu.Unlock()
+			return nil
+		}
+		c.mu.Unlock()
+		if deadline, ok := ctx.Deadline(); ok && time.Until(deadline) <= delay {
+			return wallet.ErrRateLimited
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(delay):
+		}
 	}
-	c.nextPublicRequest = now.Add(time.Second)
-	return true
 }
 
 func (c *Client) Balance(ctx context.Context, address string) (wallet.NanoTON, error) {
@@ -57,16 +71,22 @@ func (c *Client) Balance(ctx context.Context, address string) (wallet.NanoTON, e
 	if err != nil {
 		return 0, err
 	}
-	if err := ctx.Err(); err != nil {
+	query := url.Values{"address": {raw}, "include_boc": {"false"}}
+	body, err := c.get(ctx, "accountStates", query)
+	if err != nil {
 		return 0, err
 	}
-	if !c.allow() {
-		return 0, wallet.ErrRateLimited
+	defer body.Close()
+	return decodeBalance(body, raw)
+}
+
+func (c *Client) get(ctx context.Context, path string, query url.Values) (io.ReadCloser, error) {
+	if err := c.wait(ctx); err != nil {
+		return nil, err
 	}
-	query := url.Values{"address": {raw}, "include_boc": {"false"}}
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+"?"+query.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint+path+"?"+query.Encode(), nil)
 	if err != nil {
-		return 0, errUnavailable
+		return nil, errUnavailable
 	}
 	if c.key != "" {
 		req.Header.Set("X-API-Key", c.key)
@@ -74,19 +94,19 @@ func (c *Client) Balance(ctx context.Context, address string) (wallet.NanoTON, e
 	res, err := c.http.Do(req)
 	if err != nil {
 		if ctx.Err() != nil {
-			return 0, ctx.Err()
+			return nil, ctx.Err()
 		}
 		// Transport errors can include the full request URL.
-		return 0, errUnavailable
+		return nil, errUnavailable
 	}
-	defer res.Body.Close()
+	if res.StatusCode == http.StatusOK {
+		return res.Body, nil
+	}
+	res.Body.Close()
 	if res.StatusCode == http.StatusTooManyRequests {
-		return 0, wallet.ErrRateLimited
+		return nil, wallet.ErrRateLimited
 	}
-	if res.StatusCode != http.StatusOK {
-		return 0, errUnavailable
-	}
-	return decodeBalance(res.Body, raw)
+	return nil, errUnavailable
 }
 
 func decodeBalance(r io.Reader, raw string) (wallet.NanoTON, error) {
