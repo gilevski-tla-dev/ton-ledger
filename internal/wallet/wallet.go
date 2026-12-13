@@ -20,6 +20,11 @@ var (
 	ErrNotFound  = errors.New("wallet not found")
 )
 
+const (
+	bounceable    byte = 0x11
+	nonBounceable byte = 0x51
+)
+
 type Wallet struct {
 	ID      int64  // Subscription ID, never the shared address ID.
 	Address string // Canonical raw address used for storage and duplicate checks.
@@ -52,7 +57,7 @@ func Normalize(input string) (string, error) {
 		data, err = base64.RawStdEncoding.DecodeString(s)
 	}
 	// Accept bounceable and non-bounceable tags without the test-only bit.
-	if err != nil || len(data) != 36 || (data[0] != 0x11 && data[0] != 0x51) || crc16(data[:34]) != binary.BigEndian.Uint16(data[34:]) {
+	if err != nil || len(data) != 36 || (data[0] != bounceable && data[0] != nonBounceable) || crc16(data[:34]) != binary.BigEndian.Uint16(data[34:]) {
 		return "", ErrAddress
 	}
 	switch data[1] {
@@ -75,13 +80,22 @@ func rawAccount(wc, hash string) ([]byte, error) {
 // DisplayAddress encodes a stored address in the URL-safe, non-bounceable
 // mainnet format. The original bounce flag is not part of the stored key.
 func (w Wallet) DisplayAddress() string {
-	wc, hash, _ := strings.Cut(w.Address, ":")
+	return friendlyAddress(w.Address, nonBounceable)
+}
+
+// DisplayMasterAddress renders the jetton contract in bounceable form.
+func (j Jetton) DisplayMasterAddress() string {
+	return friendlyAddress(j.Master, bounceable)
+}
+
+func friendlyAddress(raw string, tag byte) string {
+	wc, hash, _ := strings.Cut(raw, ":")
 	account, err := rawAccount(wc, hash)
 	if err != nil {
 		return "—"
 	}
 	var data [36]byte
-	data[0] = 0x51
+	data[0] = tag
 	if wc == "-1" {
 		data[1] = 0xff
 	}

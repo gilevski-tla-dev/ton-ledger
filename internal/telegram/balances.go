@@ -100,7 +100,7 @@ func tokenText(t i18n.Messages, page wallet.JettonPage, err error, preview bool)
 		}
 		line := html.EscapeString(amount + " " + name)
 		if !preview || token.Symbol == "" {
-			line += " · <code>" + html.EscapeString(token.Master) + "</code>"
+			line += "\n<code>" + token.DisplayMasterAddress() + "</code>"
 		}
 		lines = append(lines, line)
 	}

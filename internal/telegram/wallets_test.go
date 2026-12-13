@@ -334,8 +334,14 @@ func TestTokenPreviewAndEscaping(t *testing.T) {
 		t.Fatalf("bad preview %q", preview)
 	}
 	full := tokenText(tr, portfolio, nil, false)
-	if !strings.Contains(full, "3 FOUR") || !strings.Contains(full, item.Address) {
+	const master = "<code>EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c</code>"
+	if !strings.Contains(full, "3 FOUR\n"+master) || strings.Contains(full, item.Address) {
 		t.Fatalf("incomplete token page %q", full)
+	}
+	portfolio.Tokens[0].Symbol = ""
+	preview = tokenText(tr, portfolio, nil, true)
+	if !strings.Contains(preview, "3 Jetton\n"+master) || strings.Contains(preview, item.Address) {
+		t.Fatalf("unexpected unnamed token preview %q", preview)
 	}
 }
 

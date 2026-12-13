@@ -67,6 +67,25 @@ func TestDisplayAddress(t *testing.T) {
 	}
 }
 
+func TestDisplayMasterAddress(t *testing.T) {
+	const hash = "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f"
+	for raw, want := range map[string]string{
+		"0:" + hash:  "EQAAAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eHx2j",
+		"-1:" + hash: "Ef8AAQIDBAUGBwgJCgsMDQ4PEBESExQVFhcYGRobHB0eH-Lr",
+	} {
+		got := (Jetton{Master: raw}).DisplayMasterAddress()
+		if got != want {
+			t.Errorf("master address = %q, want %q", got, want)
+		}
+		if key, err := Normalize(got); err != nil || key != raw {
+			t.Errorf("master round trip = %q, %v", key, err)
+		}
+	}
+	if got := (Jetton{Master: "invalid"}).DisplayMasterAddress(); got != "—" {
+		t.Errorf("invalid master produced %q", got)
+	}
+}
+
 func TestLabel(t *testing.T) {
 	name := strings.Repeat("Я", 40)
 	if got, err := Label(" " + name + " "); err != nil || got != name {
