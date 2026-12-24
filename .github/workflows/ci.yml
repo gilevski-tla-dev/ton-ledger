@@ -33,6 +33,10 @@ jobs:
           make db-up
           ./bin/ton-ledger -migrate
           make test-db
-      - name: Stop PostgreSQL
+      - name: Verify the Redis price cache
+        run: |
+          make redis-up
+          make test-redis
+      - name: Stop PostgreSQL and Redis
         if: always()
         run: if [ -f .env ]; then make db-down; fi

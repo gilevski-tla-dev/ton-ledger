@@ -9,11 +9,7 @@ import (
 	"github.com/gilevski-tla-dev/ton-ledger/internal/wallet"
 )
 
-func (s *Store) AddWallet(ctx context.Context, user int64, input string, limit int) (wallet.Wallet, error) {
-	address, err := wallet.Normalize(input)
-	if err != nil {
-		return wallet.Wallet{}, err
-	}
+func (s *Store) InsertWallet(ctx context.Context, user int64, address string, checkCount func(int64) error) (wallet.Wallet, error) {
 	tx, err := s.pool.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return wallet.Wallet{}, err
@@ -43,8 +39,8 @@ func (s *Store) AddWallet(ctx context.Context, user int64, input string, limit i
 	if err != nil {
 		return wallet.Wallet{}, err
 	}
-	if count > int64(limit) {
-		return wallet.Wallet{}, wallet.ErrLimit
+	if err := checkCount(count); err != nil {
+		return wallet.Wallet{}, err
 	}
 	if err := tx.Commit(); err != nil {
 		return wallet.Wallet{}, err
@@ -72,11 +68,7 @@ func (s *Store) GetWallet(ctx context.Context, user, id int64) (wallet.Wallet, e
 	return wallet.Wallet(row), err
 }
 
-func (s *Store) RenameWallet(ctx context.Context, user, id int64, input string) error {
-	label, err := wallet.Label(input)
-	if err != nil {
-		return err
-	}
+func (s *Store) RenameWallet(ctx context.Context, user, id int64, label string) error {
 	return changed(s.queries.RenameWallet(ctx, db.RenameWalletParams{TelegramID: user, ID: id, Label: label}))
 }
 

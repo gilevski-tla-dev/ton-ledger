@@ -33,8 +33,8 @@ func TestJettonAmounts(t *testing.T) {
  %q:{"token_info":[{"type":"jetton_masters","valid":true,"is_scam":true}]},
  %q:{"token_info":[{"type":"jetton_masters","valid":true,"symbol":"click.me","extra":{"decimals":"999"}}]}
  }}`, strings.Join(rows, ","), pi, fake, spam, unknown)
-	page, err := decodeJettons(strings.NewReader(data), zero, false)
-	if err != nil || page.USDT != "1148.706574" || page.Hidden != 1 || page.More || len(page.Tokens) != 3 {
+	page, err := decodeJettons(strings.NewReader(data), zero, 8, false)
+	if err != nil || page.USDT != "1148.706574" || page.More || len(page.Tokens) != 4 {
 		t.Fatalf("page %+v error %v", page, err)
 	}
 	if got := page.Tokens[0]; got.Amount != "2434800.343240262" || got.Symbol != "PI" || got.BaseUnits {
@@ -43,7 +43,10 @@ func TestJettonAmounts(t *testing.T) {
 	if got := page.Tokens[1]; got.Amount != "0.000001" || got.Symbol != "" {
 		t.Fatal("untrusted USDT symbol or wrong decimals")
 	}
-	if got := page.Tokens[2]; got.Amount != "123456789012345678901234567890" || !got.BaseUnits || got.Symbol != "" {
+	if got := page.Tokens[2]; !got.Scam || got.Master != spam {
+		t.Fatal("missing scam flag")
+	}
+	if got := page.Tokens[3]; got.Amount != "123456789012345678901234567890" || !got.BaseUnits || got.Symbol != "" {
 		t.Fatal("invalid metadata affected amount")
 	}
 }
@@ -55,14 +58,14 @@ func TestJettonValidation(t *testing.T) {
 		`{"jetton_wallets":[` + row("invalid", "5") + `]}`,
 		`{"jetton_wallets":[` + strings.Replace(row(usdtMaster, "1"), zero, usdtMaster, 1) + `]}`,
 	} {
-		if _, err := decodeJettons(strings.NewReader(bad), zero, false); err == nil {
+		if _, err := decodeJettons(strings.NewReader(bad), zero, 8, false); err == nil {
 			t.Errorf("accepted %q", bad)
 		}
 	}
-	if _, err := decodeJettons(strings.NewReader(`{"jetton_wallets":[`+row(zero, "1")+`]}`), zero, true); err == nil {
+	if _, err := decodeJettons(strings.NewReader(`{"jetton_wallets":[`+row(zero, "1")+`]}`), zero, 1, true); err == nil {
 		t.Error("wrong master for USDT lookup")
 	}
-	page, err := decodeJettons(strings.NewReader(`{"jetton_wallets":[]}`), zero, false)
+	page, err := decodeJettons(strings.NewReader(`{"jetton_wallets":[]}`), zero, 8, false)
 	if err != nil || page.More || len(page.Tokens) != 0 || page.USDT != "" {
 		t.Error("empty portfolio")
 	}
@@ -116,13 +119,36 @@ func TestPublicWalletRequests(t *testing.T) {
 		if amount, err := c.Balance(ctx, zero); err != nil || amount != 5 {
 			t.Fatal("TON request failed")
 		}
-		first, err := c.Jettons(ctx, zero, 0)
-		if err != nil || !first.More || first.USDT != "1.25" || len(first.Tokens) != 8 {
+		first, err := c.Jettons(ctx, zero, 0, 8)
+		if err != nil || !first.More || first.USDT != "" || len(first.Tokens) != 8 {
 			t.Fatalf("overview %+v, %v", first, err)
 		}
-		next, err := c.Jettons(ctx, zero, 1)
+		if usd, err := c.USDT(ctx, zero); err != nil || usd != "1.25" {
+			t.Fatalf("USDT %q, %v", usd, err)
+		}
+		next, err := c.Jettons(ctx, zero, 1, 8)
 		if err != nil || next.More || len(next.Tokens) != 1 || calls != 4 {
 			t.Fatalf("page %+v, %v", next, err)
 		}
 	})
+}
+
+func TestPortfolioBatch(t *testing.T) {
+	c := New("test")
+	c.http.Transport = roundTrip(func(req *http.Request) (*http.Response, error) {
+		q := req.URL.Query()
+		if q.Get("limit") != "101" || q.Get("offset") != "100" {
+			t.Fatal("wrong portfolio window")
+		}
+		var rows []string
+		for i := 1; i <= 101; i++ {
+			rows = append(rows, row(fmt.Sprintf("0:%064x", i), "1"))
+		}
+		body := `{"jetton_wallets":[` + strings.Join(rows, ",") + `]}`
+		return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(body))}, nil
+	})
+	part, err := c.Jettons(t.Context(), zero, 1, 100)
+	if err != nil || !part.More || len(part.Tokens) != 100 {
+		t.Fatalf("portfolio size %d, %v", len(part.Tokens), err)
+	}
 }

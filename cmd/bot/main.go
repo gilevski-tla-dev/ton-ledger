@@ -10,9 +10,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gilevski-tla-dev/ton-ledger/internal/cache"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/config"
+	"github.com/gilevski-tla-dev/ton-ledger/internal/service"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/storage"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/telegram"
+	"github.com/gilevski-tla-dev/ton-ledger/internal/tonapi"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/toncenter"
 )
 
@@ -67,5 +70,10 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, migrateOnl
 	if migrateOnly {
 		return nil
 	}
-	return telegram.Run(ctx, cfg.TelegramBotToken, logger, store, cfg.MaxWalletsPerUser, toncenter.New(cfg.TONCenterAPIKey))
+	wallets := service.NewWalletService(store, cfg.MaxWalletsPerUser)
+	redis := cache.NewRedis(cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB, cfg.PriceCacheTTL, cfg.PriceCacheStaleTTL)
+	defer redis.Close()
+	prices := service.NewPriceService(tonapi.New(cfg.TONAPIKey), cache.NewFallback(redis), cfg.PriceCacheTTL, cfg.PriceCacheStaleTTL)
+	balances := service.NewBalanceService(wallets, toncenter.New(cfg.TONCenterAPIKey), prices)
+	return telegram.Run(ctx, cfg.TelegramBotToken, logger, store, wallets, balances)
 }

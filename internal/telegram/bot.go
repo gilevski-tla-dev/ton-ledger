@@ -10,18 +10,20 @@ import (
 
 	"github.com/go-telegram/bot"
 	"github.com/go-telegram/bot/models"
+
+	"github.com/gilevski-tla-dev/ton-ledger/internal/service"
 )
 
 // Run polls Telegram until cancellation or a permanent setup error.
-func Run(ctx context.Context, token string, logger *slog.Logger, users Store, limit int, balances BalanceProvider) error {
+func Run(ctx context.Context, token string, logger *slog.Logger, users LanguageStore, wallets *service.WalletService, balances *service.BalanceService) error {
 	client := &http.Client{
 		Timeout:       40 * time.Second,
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}
-	return run(ctx, token, logger, client, users, limit, balances)
+	return run(ctx, token, logger, client, users, wallets, balances)
 }
 
-func run(parent context.Context, token string, logger *slog.Logger, client *http.Client, users Store, limit int, balances BalanceProvider) error {
+func run(parent context.Context, token string, logger *slog.Logger, client *http.Client, users LanguageStore, wallets *service.WalletService, balances *service.BalanceService) error {
 	ctx, cancel := context.WithCancelCause(parent)
 	defer cancel(nil)
 
@@ -48,7 +50,7 @@ func run(parent context.Context, token string, logger *slog.Logger, client *http
 	if err != nil {
 		return errors.New("cannot initialize Telegram bot")
 	}
-	h := &handlers{logger: logger, users: users, limit: limit, balances: balances}
+	h := &handlers{logger: logger, users: users, wallets: wallets, balances: balances}
 	queues := newQueues(ctx)
 	h.register(b, queues)
 	logger.Info("Starting Telegram long polling")

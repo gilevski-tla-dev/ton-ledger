@@ -2,7 +2,6 @@
 package wallet
 
 import (
-	"context"
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/hex"
@@ -29,14 +28,6 @@ type Wallet struct {
 	ID      int64  // Subscription ID, never the shared address ID.
 	Address string // Canonical raw address used for storage and duplicate checks.
 	Label   string
-}
-
-type Store interface {
-	AddWallet(ctx context.Context, user int64, address string, limit int) (Wallet, error)
-	ListWallets(ctx context.Context, user int64) ([]Wallet, error)
-	GetWallet(ctx context.Context, user, id int64) (Wallet, error)
-	RenameWallet(ctx context.Context, user, id int64, label string) error
-	RemoveWallet(ctx context.Context, user, id int64) error
 }
 
 // Normalize converts raw and user-friendly addresses to the same raw key.

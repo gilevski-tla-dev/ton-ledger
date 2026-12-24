@@ -5,6 +5,7 @@ import (
 	"os"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoadDefaults(t *testing.T) {
@@ -15,6 +16,7 @@ func TestLoadDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := Config{
+		RedisAddr: "127.0.0.1:6379", PriceCacheTTL: time.Minute, PriceCacheStaleTTL: 5 * time.Minute,
 		PostgresPort:      5432,
 		Environment:       "development",
 		LogLevel:          slog.LevelInfo,
@@ -73,6 +75,7 @@ func TestTelegramToken(t *testing.T) {
 func TestInvalidSettings(t *testing.T) {
 	for _, tc := range []struct{ key, value string }{
 		{"APP_ENV", "prodution"},
+		{"REDIS_ADDR", "bad"}, {"REDIS_DB", "-1"}, {"PRICE_CACHE_TTL", "0s"}, {"PRICE_CACHE_STALE_TTL", "59s"}, {"TONAPI_API_KEY", "x\nfoo"},
 		{"LOG_LEVEL", "verbose"},
 		{"POSTGRES_PORT", "0"},
 		{"POSTGRES_PORT", "65536"},
@@ -112,7 +115,7 @@ func writeDotEnv(t *testing.T, data string) {
 
 func clearSettings(t *testing.T) {
 	t.Helper()
-	for _, key := range []string{"APP_ENV", "LOG_LEVEL", "MAX_WALLETS_PER_USER", "DEFAULT_SPAM_FILTER", "TELEGRAM_BOT_TOKEN", "TONCENTER_API_KEY", "POSTGRES_PORT", "POSTGRES_PASSWORD"} {
+	for _, key := range []string{"TONAPI_API_KEY", "REDIS_ADDR", "REDIS_DB", "REDIS_PASSWORD", "PRICE_CACHE_TTL", "PRICE_CACHE_STALE_TTL", "APP_ENV", "LOG_LEVEL", "MAX_WALLETS_PER_USER", "DEFAULT_SPAM_FILTER", "TELEGRAM_BOT_TOKEN", "TONCENTER_API_KEY", "POSTGRES_PORT", "POSTGRES_PASSWORD"} {
 		t.Setenv(key, "")
 		if err := os.Unsetenv(key); err != nil {
 			t.Fatal(err)
@@ -128,5 +131,16 @@ func TestLocalPostgresSettings(t *testing.T) {
 	cfg, err := Load()
 	if err != nil || cfg.PostgresPort != 5445 || cfg.PostgresPassword != "private-value" {
 		t.Fatal("unexpected postgres settings")
+	}
+}
+
+func TestPriceSettings(t *testing.T) {
+	t.Chdir(t.TempDir())
+	clearSettings(t)
+	writeDotEnv(t, "REDIS_ADDR=127.0.0.1:6380\nREDIS_PASSWORD=example\nREDIS_DB=2\nTONAPI_API_KEY=example-key\nPRICE_CACHE_TTL=10s\nPRICE_CACHE_STALE_TTL=1m\n")
+	t.Setenv("PRICE_CACHE_TTL", "30s")
+	cfg, err := Load()
+	if err != nil || cfg.PriceCacheTTL != 30*time.Second || cfg.PriceCacheStaleTTL != time.Minute || cfg.RedisDB != 2 || cfg.RedisPassword != "example" || cfg.RedisAddr != "127.0.0.1:6380" || cfg.TONAPIKey != "example-key" {
+		t.Fatal("price settings not applied")
 	}
 }

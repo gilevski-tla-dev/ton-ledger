@@ -1,6 +1,7 @@
 package i18n
 
 type WalletText struct {
+	Value, NoValue, PartialValue, Unpriced, StalePrices, DecimalMark, GroupMark              string
 	Wallet, BackWallet, BackWallets, OtherTokens, MoreTokens                                 string
 	Tokens, NextTokens, PrevTokens, NoTokens, HiddenTokens, BaseUnits, TokenError, USDTError string
 	Balance, RefreshBalance, Checked                                                         string
@@ -11,6 +12,7 @@ type WalletText struct {
 }
 
 var russianWallets = WalletText{
+	Value: "Стоимость кошелька", NoValue: "Стоимость недоступна", PartialValue: "Частичная оценка", Unpriced: "Без оценки", StalePrices: "Использованы сохранённые цены от", DecimalMark: ",", GroupMark: " ",
 	Wallet: "Кошелёк TON", BackWallet: "⬅️ К кошельку", BackWallets: "⬅️ Мои кошельки", OtherTokens: "Другие токены", MoreTokens: "Весь список — в разделе «🪙 Токены».",
 	Tokens: "🪙 Токены", NextTokens: "Далее ➡️", PrevTokens: "⬅️ Назад",
 	NoTokens: "Нет токенов с положительным балансом.", HiddenTokens: "Скрыто фильтром", BaseUnits: "мин. ед.",
@@ -32,6 +34,7 @@ var russianWallets = WalletText{
 }
 
 var englishWallets = WalletText{
+	Value: "Wallet value", NoValue: "Value unavailable", PartialValue: "Partial estimate", Unpriced: "Unpriced assets", StalePrices: "Using cached prices from", DecimalMark: ".", GroupMark: ",",
 	Wallet: "TON wallet", BackWallet: "⬅️ Back to wallet", BackWallets: "⬅️ My wallets", OtherTokens: "Other tokens", MoreTokens: "See 🪙 Tokens for the full list.",
 	Tokens: "🪙 Tokens", NextTokens: "Next ➡️", PrevTokens: "⬅️ Back",
 	NoTokens: "No nonzero token balances.", HiddenTokens: "Filtered tokens", BaseUnits: "base units",

@@ -27,6 +27,10 @@ type Jetton struct {
 	Symbol    string
 	Amount    string
 	BaseUnits bool
+	// Missing metadata is distinct from an explicitly invalid master.
+	Invalid bool
+	Scam    bool
+	NSFW    bool
 }
 
 type JettonPage struct {

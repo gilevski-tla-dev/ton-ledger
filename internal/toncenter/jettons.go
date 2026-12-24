@@ -12,12 +12,7 @@ import (
 	"github.com/gilevski-tla-dev/ton-ledger/internal/wallet"
 )
 
-const (
-	// Mainnet master published at https://tether.to/en/supported-protocols/
-	usdtMaster = "0:b113a994b5024a16719f69139328eb759596c38a25f59028b146fecdc3621dfe"
-	pageSize   = 8
-	maxPage    = (1<<31 - 1) / pageSize
-)
+const usdtMaster = wallet.USDTMaster
 
 type jettonResponse struct {
 	Wallets []struct {
@@ -41,26 +36,24 @@ type jettonMetadata struct {
 	} `json:"token_info"`
 }
 
-func (c *Client) Jettons(ctx context.Context, address string, page int) (wallet.JettonPage, error) {
+func (c *Client) Jettons(ctx context.Context, address string, page, pageSize int) (wallet.JettonPage, error) {
 	raw, err := wallet.Normalize(address)
-	if err != nil || page < 0 || page > maxPage {
+	if err != nil || page < 0 || pageSize < 1 || pageSize > 100 || page > (1<<31-1)/pageSize {
 		return wallet.JettonPage{}, wallet.ErrAddress
 	}
-	result, err := c.jettonQuery(ctx, raw, page, false)
-	if err != nil {
-		return wallet.JettonPage{}, err
-	}
-	// A large portfolio may put USDT beyond the first page. Pin it to the
-	// overview without walking the owner's entire token history.
-	if page == 0 && result.More && result.USDT == "" {
-		usd, err := c.jettonQuery(ctx, raw, 0, true)
-		result.USDTUnavailable = err != nil
-		result.USDT = usd.USDT
-	}
-	return result, nil
+	return c.jettonQuery(ctx, raw, page, pageSize, false)
 }
 
-func (c *Client) jettonQuery(ctx context.Context, owner string, page int, onlyUSDT bool) (wallet.JettonPage, error) {
+func (c *Client) USDT(ctx context.Context, address string) (string, error) {
+	raw, err := wallet.Normalize(address)
+	if err != nil {
+		return "", err
+	}
+	result, err := c.jettonQuery(ctx, raw, 0, 1, true)
+	return result.USDT, err
+}
+
+func (c *Client) jettonQuery(ctx context.Context, owner string, page, pageSize int, onlyUSDT bool) (wallet.JettonPage, error) {
 	q := url.Values{
 		"owner_address":        {owner},
 		"exclude_zero_balance": {"true"},
@@ -76,11 +69,11 @@ func (c *Client) jettonQuery(ctx context.Context, owner string, page int, onlyUS
 		return wallet.JettonPage{}, err
 	}
 	defer body.Close()
-	return decodeJettons(body, owner, onlyUSDT)
+	return decodeJettons(body, owner, pageSize, onlyUSDT)
 }
 
-func decodeJettons(body io.Reader, owner string, onlyUSDT bool) (wallet.JettonPage, error) {
-	const maxBytes = 1 << 20
+func decodeJettons(body io.Reader, owner string, pageSize int, onlyUSDT bool) (wallet.JettonPage, error) {
+	const maxBytes = 4 << 20
 	var result jettonResponse
 	b, err := io.ReadAll(io.LimitReader(body, maxBytes+1))
 	if err != nil || len(b) > maxBytes || json.Unmarshal(b, &result) != nil {
@@ -117,28 +110,21 @@ func decodeJettons(body io.Reader, owner string, onlyUSDT bool) (wallet.JettonPa
 		if !ok {
 			meta = result.Metadata[master]
 		}
-		token, show := meta.token(master, n)
-		if !show {
-			out.Hidden++
-			continue
-		}
-		out.Tokens = append(out.Tokens, token)
+		out.Tokens = append(out.Tokens, meta.token(master, n))
 	}
 	return out, nil
 }
 
 // Only the master metadata can describe the token. Never trust a wallet's
 // symbol as proof of identity or infer a missing decimal scale from it.
-func (meta jettonMetadata) token(master, n string) (wallet.Jetton, bool) {
+func (meta jettonMetadata) token(master, n string) wallet.Jetton {
 	token := wallet.Jetton{Master: master, Amount: n, BaseUnits: true}
 
 	for _, info := range meta.Info {
 		if info.Type != "jetton_masters" {
 			continue
 		}
-		if info.Scam || info.NSFW || !info.Valid {
-			return wallet.Jetton{}, false
-		}
+		token.Invalid, token.Scam, token.NSFW = !info.Valid, info.Scam, info.NSFW
 		if symbol.MatchString(info.Symbol) && !strings.EqualFold(info.Symbol, "USDT") && !strings.EqualFold(info.Symbol, "TON") {
 			token.Symbol = info.Symbol
 		}
@@ -152,7 +138,7 @@ func (meta jettonMetadata) token(master, n string) (wallet.Jetton, bool) {
 		break
 	}
 
-	return token, true
+	return token
 }
 
 var (

@@ -2,15 +2,15 @@
 
 A watch-only Telegram bot for tracking public TON addresses. The project aims to show balances, notify subscribers about transfers and swaps, and deliver daily summaries. It will never require seed phrases, private keys or transaction signing.
 
-**Status — v0.5.0 in progress.** Telegram users can save public TON mainnet addresses, rename them and remove them from their own list. PostgreSQL keeps each user's language and list across restarts. Wallet cards show TON, USDT and other jetton balances automatically. NFTs, prices and notifications are planned. See the [roadmap](docs/roadmap.md).
+**Status — v0.5.0 in progress.** Telegram users can save public TON mainnet addresses, rename them and remove them from their own list. PostgreSQL keeps each user's language and list across restarts. Wallet cards show TON, USDT and other jetton balances with estimated USD values. NFTs and notifications are planned. See the [roadmap](docs/roadmap.md).
 
 ## Run locally
 
 Use Go 1.26 or newer, Make, OpenSSL and Docker Compose v2 with support for `up --wait`. Run commands from the repository root.
 
-1. On a fresh checkout, run `make setup` once. It creates a private `.env` with a random local database password. If you already have `.env`, keep it.
+1. On a fresh checkout, run `make setup` once. It creates a private `.env` with independent random passwords for PostgreSQL and Redis. If you already have `.env`, keep it.
 2. Set `TELEGRAM_BOT_TOKEN` in `.env` using a test bot from [BotFather](https://t.me/BotFather). Keep the token out of commits, screenshots and chat messages.
-3. Start Docker Desktop, run `make db-up`, then `make run`. The app connects to PostgreSQL and applies pending migrations before polling Telegram.
+3. Start Docker Desktop, run `make db-up` and `make redis-up`, then `make run`. The app connects to PostgreSQL and applies pending migrations before polling Telegram.
 4. Send `/start` in a private chat, tap **Русский**, then send `/help`. **Исходный код** links to this repository.
 5. Stop the bot with Ctrl+C and run `make run` again. Send `/start` and check that the menu is still in Russian. Tap **English** to switch back.
 
@@ -31,9 +31,21 @@ The bot accepts raw addresses on workchains 0 and -1 and checksummed user-friend
 
 Add an address or select a wallet in `/wallets`. Its card automatically checks native TON and nonzero jetton balances. The preview puts USDT first and shows up to three other jettons. Tap **🪙 Tokens** to browse the full list and inspect master addresses. Tap **🔄 Refresh** to request fresh balances. If either lookup fails, the other result stays visible. The time of the check is shown in UTC.
 
-The bot sends the public address to [TON Center API v3](https://docs.ton.org/api/v3/accounts/get-account-states) when it opens or refreshes a wallet. It omits the Telegram ID and wallet name. Without an API key the bot spaces requests across all chats by at least one second. A card normally needs two requests and can require a third for USDT. For higher limits set `TONCENTER_API_KEY` in the local `.env` and restart the bot.
+The bot sends the public address to [TON Center API v3](https://docs.ton.org/api/v3/accounts/get-account-states) when it opens or refreshes a wallet. It omits the Telegram ID and wallet name. Without an API key the bot spaces requests across all chats by at least one second. A card normally needs two balance requests. Large wallets can require extra pages and a separate USDT lookup. For higher limits set `TONCENTER_API_KEY` in the local `.env` and restart the bot.
 
 USDT is identified by its [official master address](https://tether.to/en/supported-protocols/). Other tokens can share symbols. Check their master addresses before trusting token names. When decimal precision is unavailable, the bot explicitly labels the integer balance as base units.
+
+## USD values and caching
+
+The bot requests indicative rates from [TonAPI Rates](https://docs.tonapi.io/tonapi/rest-api/rates). It sends the native asset identifier and public jetton master addresses. Wallet addresses, quantities, names and Telegram IDs stay out of price requests. `TONAPI_API_KEY` is separate from the TON Center key. Without a token, price requests are spaced by at least 4.2 seconds across chats.
+
+The total includes TON, USDT at its quoted rate and eligible jettons across pages. It excludes filtered tokens, NFTs, staking and DeFi. The bot adds exact values before rounding the total to cents. The preview shows three other jettons. Open **🪙 Tokens** for individual values beyond the preview.
+
+A **Partial estimate** covers available amounts when balances, token precision or prices are missing. **Value unavailable** means the bot cannot price any positive holding or confirm an empty wallet. The seven-second data budget also applies to large portfolios. Tap **🔄 Refresh** to retry. Balances are fetched again and fresh quotes are reused.
+
+All chats share prices for 60 seconds by default. If a refresh fails, the bot can use a saved quote less than five minutes old and shows its original UTC time. Missing quotes from a successful lookup are cached for 60 seconds. Failures never extend a quote's lifetime.
+
+Run `make redis-up` to start the local Redis cache at `127.0.0.1:6379`. This adds a generated `REDIS_PASSWORD` if an existing `.env` lacks the setting. Run `make test-redis` to check the cache with temporary keys. Redis uses 64 MB with LRU eviction and no disk persistence. During outages the bot uses up to 4096 local entries and retries Redis on the next lookup after 30 seconds. `make db-down` stops both services.
 
 ## Local PostgreSQL
 
@@ -67,6 +79,12 @@ Exported environment variables take precedence over `.env`, followed by built-in
 | --- | --- | --- |
 | `TELEGRAM_BOT_TOKEN` | Empty | Required for polling, optional for offline checks |
 | `TONCENTER_API_KEY` | Empty | Optional TON Center key for balance requests |
+| `TONAPI_API_KEY` | Empty | Optional bearer token for TonAPI Rates |
+| `PRICE_CACHE_TTL` | `60s` | Fresh quote and negative lookup lifetime, at least 1 ms |
+| `PRICE_CACHE_STALE_TTL` | `5m` | Maximum age including fresh time, at least `PRICE_CACHE_TTL` |
+| `REDIS_ADDR` | `127.0.0.1:6379` | Redis host and port for the bot |
+| `REDIS_PASSWORD` | Generated by setup | Password required by the local Redis container |
+| `REDIS_DB` | `0` | Nonnegative Redis database index |
 | `APP_ENV` | `development` | `development`, `test`, `production` |
 | `LOG_LEVEL` | `info` | Go slog levels such as `debug`, `info`, `warn`, `error` |
 | `MAX_WALLETS_PER_USER` | `10` | Positive integer |
@@ -82,7 +100,8 @@ Start at [cmd/bot/main.go](cmd/bot/main.go). The [config package](internal/confi
 
 - [Bot setup](internal/telegram/bot.go) configures [go-telegram/bot](https://github.com/go-telegram/bot) for long polling. [Handlers](internal/telegram/handlers.go) route commands and button clicks. [Queues](internal/telegram/queues.go) preserve order per chat.
 - [Menus](internal/telegram/menu.go) use [English and Russian text](internal/i18n/messages.go). The [conversation test](internal/telegram/bot_test.go) runs the SDK with a simulated HTTP transport.
-- [Wallet handlers](internal/telegram/wallets.go) use the [wallet package](internal/wallet/wallet.go) and [subscription queries](internal/storage/queries/wallets.sql).
+- [Wallet handlers](internal/telegram/wallets.go) call [WalletService](internal/service/wallets.go) for subscriptions and [BalanceService](internal/service/balances.go) for wallet overviews and token pages. Run `go test ./internal/service` to test these workflows offline.
+- The [wallet package](internal/wallet/wallet.go) defines address and label validation, domain errors and balance types. [TON Center](internal/toncenter/jettons.go) converts provider responses to those types.
 - [Storage](internal/storage/storage.go) uses the pgx driver with `database/sql`. Edit [SQL queries](internal/storage/queries/users.sql) and add new [Goose migrations](internal/storage/migrations) for schema changes. Run `make generate` to regenerate the checked-in sqlc code. This uses sqlc v1.31.1. With that version installed locally, use `make generate SQLC=sqlc`.
 - `make check` checks formatting, runs Go vet and tests with the race detector. The race detector requires a C compiler.
 - `make build` writes the executable to `bin/ton-ledger`.

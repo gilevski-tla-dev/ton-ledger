@@ -13,27 +13,19 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/gilevski-tla-dev/ton-ledger/internal/i18n"
-	"github.com/gilevski-tla-dev/ton-ledger/internal/wallet"
+	"github.com/gilevski-tla-dev/ton-ledger/internal/service"
 )
 
-// Store is scoped to the Telegram user's private chat ID.
-type Store interface {
-	wallet.Store
+type LanguageStore interface {
 	Language(context.Context, int64) (i18n.Language, error)
 	SetLanguage(context.Context, int64, i18n.Language) error
 }
 
-// BalanceProvider receives only a public address from a verified subscription.
-type BalanceProvider interface {
-	Balance(ctx context.Context, address string) (wallet.NanoTON, error)
-	Jettons(ctx context.Context, address string, page int) (wallet.JettonPage, error)
-}
-
 type handlers struct {
-	balances BalanceProvider
+	wallets  *service.WalletService
+	balances *service.BalanceService
 	logger   *slog.Logger
-	users    Store
-	limit    int
+	users    LanguageStore
 	pending  sync.Map // chat ID -> *prompt
 }
 
@@ -41,7 +33,7 @@ func (h *handlers) register(b *bot.Bot, q *queues) {
 	// Accept deep links such as /start payload as well as plain commands.
 	b.RegisterHandlerRegexp(bot.HandlerTypeMessageText, regexp.MustCompile(`^/start(@\w+)?(\s|$)`), ordered(q, h.start))
 	b.RegisterHandlerRegexp(bot.HandlerTypeMessageText, regexp.MustCompile(`^/help(@\w+)?(\s|$)`), ordered(q, h.help))
-	b.RegisterHandlerRegexp(bot.HandlerTypeMessageText, regexp.MustCompile(`^/(wallets|cancel)(@\w+)?(\s|$)`), ordered(q, h.wallets))
+	b.RegisterHandlerRegexp(bot.HandlerTypeMessageText, regexp.MustCompile(`^/(wallets|cancel)(@\w+)?(\s|$)`), ordered(q, h.showWallets))
 	b.RegisterHandlerMatchFunc(func(u *models.Update) bool {
 		return u.Message != nil && u.Message.Text != "" && !strings.HasPrefix(u.Message.Text, "/")
 	}, ordered(q, h.input))
@@ -95,7 +87,7 @@ func (h *handlers) show(ctx context.Context, b *bot.Bot, id int64, messageID int
 }
 
 func (h *handlers) display(ctx context.Context, b *bot.Bot, id int64, messageID int, action string, p *prompt, text string) {
-	// A wallet card can require three paced mainnet requests.
+	// Bound database reads, portfolio pagination and price lookups together.
 	queryCtx, cancel := context.WithTimeout(ctx, 7*time.Second)
 	page, err := h.render(queryCtx, id, action, p, text)
 	cancel()

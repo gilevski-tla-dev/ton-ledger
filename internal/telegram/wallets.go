@@ -13,6 +13,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/gilevski-tla-dev/ton-ledger/internal/i18n"
+	"github.com/gilevski-tla-dev/ton-ledger/internal/service"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/wallet"
 )
 
@@ -24,7 +25,7 @@ type prompt struct {
 	expires  time.Time
 }
 
-func (h *handlers) wallets(ctx context.Context, b *bot.Bot, u *models.Update) {
+func (h *handlers) showWallets(ctx context.Context, b *bot.Bot, u *models.Update) {
 	h.show(ctx, b, u.Message.Chat.ID, 0, "wallets")
 }
 
@@ -68,16 +69,16 @@ func (h *handlers) walletScreen(ctx context.Context, user int64, t i18n.Messages
 func (h *handlers) walletOperation(ctx context.Context, user int64, t i18n.Messages, action string, p *prompt, text string) (screen, error) {
 	if p != nil {
 		if p.renameID == 0 {
-			item, err := h.users.AddWallet(ctx, user, text, h.limit)
+			overview, err := h.balances.AddAndOverview(ctx, user, text)
 			if err != nil {
 				return screen{}, err
 			}
-			return h.balancePage(ctx, t, item), nil
+			return balancePage(t, overview), nil
 		}
-		if err := h.users.RenameWallet(ctx, user, p.renameID, text); err != nil {
+		if err := h.wallets.Rename(ctx, user, p.renameID, text); err != nil {
 			return screen{}, err
 		}
-		action = fmt.Sprintf("view:%d", p.renameID)
+		return h.showBalance(ctx, user, p.renameID, t)
 	}
 	op, arg, hasID := strings.Cut(action, ":")
 	var tokenPage int
@@ -100,36 +101,46 @@ func (h *handlers) walletOperation(ctx context.Context, user int64, t i18n.Messa
 	}
 	switch op {
 	case "wallets", "page":
-		items, err := h.users.ListWallets(ctx, user)
+		items, err := h.wallets.List(ctx, user)
 		if err != nil {
 			return screen{}, err
 		}
-		return list(t, items, id, h.limit), nil
+		return list(t, items, id), nil
 	case "add":
 		return ask(t, 0, t.AskAddress), nil
 	case "confirm":
-		if err := h.users.RemoveWallet(ctx, user, id); err != nil {
+		if err := h.wallets.Remove(ctx, user, id); err != nil {
 			return screen{}, err
 		}
 		return notice(t, t.Removed), nil
-	case "view", "balance", "rename", "remove", "jettons":
-		item, err := h.users.GetWallet(ctx, user, id)
+	case "view", "balance":
+		return h.showBalance(ctx, user, id, t)
+	case "jettons":
+		result, err := h.balances.Tokens(ctx, user, id, tokenPage)
 		if err != nil {
 			return screen{}, err
 		}
-		switch op {
-		case "jettons":
-			return h.tokenPage(ctx, t, item, tokenPage), nil
-		case "rename":
-			return ask(t, id, t.AskLabel+"\n\n"+item.DisplayAddress()), nil
-		case "remove":
-			return buttons(t.AskRemove+"\n\n"+description(item),
-				button(t.Confirm, "confirm:"+arg), button(t.Cancel, "view:"+arg)), nil
-		default:
-			return h.balancePage(ctx, t, item), nil
+		return tokensPage(t, result), nil
+	case "rename", "remove":
+		item, err := h.wallets.Get(ctx, user, id)
+		if err != nil {
+			return screen{}, err
 		}
+		if op == "rename" {
+			return ask(t, id, t.AskLabel+"\n\n"+item.DisplayAddress()), nil
+		}
+		return buttons(t.AskRemove+"\n\n"+description(item),
+			button(t.Confirm, "confirm:"+arg), button(t.Cancel, "view:"+arg)), nil
 	}
 	return screen{}, wallet.ErrNotFound
+}
+
+func (h *handlers) showBalance(ctx context.Context, user, id int64, t i18n.Messages) (screen, error) {
+	overview, err := h.balances.Overview(ctx, user, id)
+	if err != nil {
+		return screen{}, err
+	}
+	return balancePage(t, overview), nil
 }
 
 type inlineButton = models.InlineKeyboardButton
@@ -164,9 +175,10 @@ func description(item wallet.Wallet) string {
 	return item.Label + "\n" + address
 }
 
-func list(t i18n.Messages, items []wallet.Wallet, page int64, limit int) screen {
+func list(t i18n.Messages, wallets service.WalletList, page int64) screen {
+	items := wallets.Items
 	const size = 8
-	title := fmt.Sprintf("%s · %d/%d", t.Wallets, len(items), limit)
+	title := fmt.Sprintf("%s · %d/%d", t.Wallets, len(items), wallets.Limit)
 	if len(items) == 0 {
 		title += "\n\n" + t.Empty
 	}
@@ -195,7 +207,7 @@ func list(t i18n.Messages, items []wallet.Wallet, page int64, limit int) screen 
 	if len(nav) > 0 {
 		*rows = append(*rows, nav)
 	}
-	if len(items) < limit {
+	if wallets.CanAdd() {
 		*rows = append(*rows, []inlineButton{button(t.Add, "add")})
 	}
 	*rows = append(*rows, []inlineButton{button(t.Back, "menu")})

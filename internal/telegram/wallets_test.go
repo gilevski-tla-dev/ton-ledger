@@ -14,6 +14,7 @@ import (
 	"github.com/go-telegram/bot/models"
 
 	"github.com/gilevski-tla-dev/ton-ledger/internal/i18n"
+	"github.com/gilevski-tla-dev/ton-ledger/internal/service"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/wallet"
 )
 
@@ -23,17 +24,16 @@ type testWallets struct {
 	adds, renames, removes int
 }
 
-func (s *testWallets) AddWallet(_ context.Context, user int64, input string, limit int) (wallet.Wallet, error) {
+func (s *testWallets) InsertWallet(_ context.Context, user int64, addr string, checkCount func(int64) error) (wallet.Wallet, error) {
 	s.adds++
-	if user != 42 || limit != 1 {
-		return wallet.Wallet{}, wallet.ErrLimit
-	}
-	addr, err := wallet.Normalize(input)
-	if err != nil {
-		return wallet.Wallet{}, err
+	if user != 42 {
+		return wallet.Wallet{}, wallet.ErrNotFound
 	}
 	if s.item.Address == addr {
 		return wallet.Wallet{}, wallet.ErrDuplicate
+	}
+	if err := checkCount(1); err != nil {
+		return wallet.Wallet{}, err
 	}
 	s.item = wallet.Wallet{ID: 7, Address: addr}
 	return s.item, nil
@@ -57,12 +57,8 @@ func (s *testWallets) RenameWallet(ctx context.Context, user, id int64, input st
 	if _, err := s.GetWallet(ctx, user, id); err != nil {
 		return err
 	}
-	name, err := wallet.Label(input)
-	if err != nil {
-		return err
-	}
 	s.renames++
-	s.item.Label = name
+	s.item.Label = input
 	return nil
 }
 
@@ -81,8 +77,17 @@ func (f balanceFunc) Balance(ctx context.Context, address string) (wallet.NanoTO
 	return f(ctx, address)
 }
 
-func (f balanceFunc) Jettons(context.Context, string, int) (wallet.JettonPage, error) {
+func (f balanceFunc) Jettons(context.Context, string, int, int) (wallet.JettonPage, error) {
 	return wallet.JettonPage{USDT: "5.25"}, nil
+}
+
+func (f balanceFunc) USDT(context.Context, string) (string, error) {
+	return "", nil
+}
+
+func walletHandlers(users *testWallets, provider service.BalanceProvider) *handlers {
+	wallets := service.NewWalletService(users, 1)
+	return &handlers{logger: slog.Default(), users: users, wallets: wallets, balances: service.NewBalanceService(wallets, provider, nil)}
 }
 
 func TestWalletConversation(t *testing.T) {
@@ -122,7 +127,7 @@ func TestWalletConversation(t *testing.T) {
 		lookups++
 		return wallet.NanoTON(lookups) * 1_000_000_001, nil
 	})
-	h := handlers{logger: slog.Default(), users: users, limit: 1, balances: provider}
+	h := walletHandlers(users, provider)
 	q := newQueues(ctx)
 	h.register(b, q)
 	chat := models.Chat{ID: 42, Type: models.ChatTypePrivate}
@@ -163,7 +168,7 @@ func TestWalletConversation(t *testing.T) {
 	confirm := tr.AskRemove + "\n\nБиржа\n" + friendly
 	want := []string{tr.Empty, tr.AskAddress, tr.Empty, tr.AskAddress, tr.InvalidAddress, friendly,
 		tr.AskAddress, tr.Duplicate, tr.AskLabel + "\n\n" + friendly, named, "1/1", named, confirm,
-		named, named + "\n\n💰 <b>Баланс</b>\n5.000000005 TON", "💰 <b>Баланс</b>\n6.000000006 TON",
+		named, named + "\n\n💵 <b>" + tr.NoValue + "</b>\n\n💰 <b>Баланс</b>\n5.000000005 TON", "💰 <b>Баланс</b>\n6.000000006 TON",
 		confirm, tr.Removed, tr.Missing, tr.Missing, tr.Empty}
 	if len(replies) != len(want) {
 		t.Fatalf("unexpected replies: %v", replies)
@@ -209,7 +214,7 @@ func TestWalletConversation(t *testing.T) {
 	if lookups != 6 || !strings.Contains(keyboards[11], "balance:7") || !strings.Contains(keyboards[14], tr.RefreshBalance) || !strings.Contains(replies[14], "UTC") {
 		t.Error("unexpected balance requests or actions")
 	}
-	if users.adds != 3 || users.renames != 1 || users.removes != 1 {
+	if users.adds != 2 || users.renames != 1 || users.removes != 1 {
 		t.Errorf("writes: %d %d %d", users.adds, users.renames, users.removes)
 	}
 }
@@ -220,8 +225,9 @@ func TestWalletPages(t *testing.T) {
 		items[i] = wallet.Wallet{ID: int64(i + 1), Address: "0:" + strings.Repeat("1", 64)}
 	}
 	tr := i18n.For(i18n.English)
-	first := list(tr, items, 0, 10).keyboard.InlineKeyboard
-	last := list(tr, items, 999, 10).keyboard.InlineKeyboard
+	wallets := service.WalletList{Items: items, Limit: 10}
+	first := list(tr, wallets, 0).keyboard.InlineKeyboard
+	last := list(tr, wallets, 999).keyboard.InlineKeyboard
 	if first[8][0].CallbackData != "page:1" || last[0][0].CallbackData != "view:9" || last[1][0].CallbackData != "page:0" {
 		t.Error("missing wallet or page navigation")
 	}
@@ -243,10 +249,10 @@ func TestBalanceVisibility(t *testing.T) {
 		{42, context.DeadlineExceeded, tr.BalanceUnavailable},
 	} {
 		calls := 0
-		h := handlers{users: users, balances: balanceFunc(func(context.Context, string) (wallet.NanoTON, error) {
+		h := walletHandlers(users, balanceFunc(func(context.Context, string) (wallet.NanoTON, error) {
 			calls++
 			return 0, tc.err
-		})}
+		}))
 		page, err := h.render(t.Context(), tc.user, "balance:7", nil, "")
 		if err != nil || !strings.Contains(page.text, tc.want) {
 			t.Fatalf("expected %q, got %q (%v)", tc.want, page.text, err)
@@ -271,7 +277,10 @@ type tokenProvider struct {
 	pages []int
 }
 
-func (p *tokenProvider) Jettons(_ context.Context, _ string, page int) (wallet.JettonPage, error) {
+func (p *tokenProvider) Jettons(_ context.Context, _ string, page, size int) (wallet.JettonPage, error) {
+	if size == 100 && page > 0 {
+		return wallet.JettonPage{}, nil
+	}
 	p.pages = append(p.pages, page)
 	if page == 2 {
 		return wallet.JettonPage{}, context.DeadlineExceeded
@@ -282,7 +291,7 @@ func (p *tokenProvider) Jettons(_ context.Context, _ string, page int) (wallet.J
 func TestTokenNavigationAndIsolation(t *testing.T) {
 	users := &testWallets{item: wallet.Wallet{ID: 7, Address: "0:" + strings.Repeat("1", 64)}}
 	provider := &tokenProvider{balanceFunc: func(context.Context, string) (wallet.NanoTON, error) { return 1_000_000_000, nil }}
-	h := handlers{users: users, balances: provider}
+	h := walletHandlers(users, provider)
 	tr := i18n.For(i18n.English)
 	for _, tc := range []struct {
 		user                 int64
@@ -329,33 +338,59 @@ func TestTokenPreviewAndEscaping(t *testing.T) {
 	for _, symbol := range []string{"NOT", "DOGS", "PI", "FOUR"} {
 		portfolio.Tokens = append(portfolio.Tokens, wallet.Jetton{Amount: "3", Symbol: symbol, Master: item.Address})
 	}
-	preview := tokenText(tr, portfolio, nil, true)
+	summary := portfolio
+	summary.Tokens, summary.More = portfolio.Tokens[:3], true
+	preview := tokenText(tr, summary, nil, true, service.Valuation{})
 	if !strings.Contains(preview, "90.05 USDT") || !strings.Contains(preview, "3 NOT\n3 DOGS\n3 PI") || strings.Contains(preview, "FOUR") || !strings.Contains(preview, tr.MoreTokens) {
 		t.Fatalf("bad preview %q", preview)
 	}
-	full := tokenText(tr, portfolio, nil, false)
+	full := tokenText(tr, portfolio, nil, false, service.Valuation{})
 	const master = "<code>EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c</code>"
 	if !strings.Contains(full, "3 FOUR\n"+master) || strings.Contains(full, item.Address) {
 		t.Fatalf("incomplete token page %q", full)
 	}
 	portfolio.Tokens[0].Symbol = ""
-	preview = tokenText(tr, portfolio, nil, true)
+	preview = tokenText(tr, summary, nil, true, service.Valuation{})
 	if !strings.Contains(preview, "3 Jetton\n"+master) || strings.Contains(preview, item.Address) {
 		t.Fatalf("unexpected unnamed token preview %q", preview)
 	}
 }
 
-type unavailableTokens struct{ balanceFunc }
-
-func (unavailableTokens) Jettons(context.Context, string, int) (wallet.JettonPage, error) {
-	return wallet.JettonPage{}, context.DeadlineExceeded
-}
-
 func TestTONSurvivesJettonFailure(t *testing.T) {
 	tr := i18n.For(i18n.English)
-	h := handlers{balances: unavailableTokens{func(context.Context, string) (wallet.NanoTON, error) { return 1230000000, nil }}}
-	page := h.balancePage(t.Context(), tr, wallet.Wallet{ID: 1, Address: "0:" + strings.Repeat("0", 64)})
+	page := balancePage(tr, service.Overview{
+		Wallet: wallet.Wallet{ID: 1, Address: "0:" + strings.Repeat("0", 64)},
+		TON:    1230000000, JettonErr: context.DeadlineExceeded,
+	})
 	if !strings.Contains(page.text, "1.23 TON") || !strings.Contains(page.text, tr.TokenError) || strings.Contains(page.text, tr.NoTokens) {
 		t.Fatalf("partial result: %s", page.text)
+	}
+}
+
+func TestUSDDisplay(t *testing.T) {
+	result := service.Overview{
+		Wallet:  wallet.Wallet{ID: 1, Address: "0:" + strings.Repeat("1", 64)},
+		TON:     2_000_000_000,
+		Jettons: wallet.JettonPage{USDT: "10", Tokens: []wallet.Jetton{{Master: "other", Amount: "4", Symbol: "ABC"}}},
+		USD: service.Valuation{Total: "1234.56", Partial: true, Unpriced: 1, OldestStale: time.Date(2026, 1, 1, 12, 30, 0, 0, time.UTC),
+			Values: map[string]string{wallet.NativeTON: "6.50", wallet.USDTMaster: "9.99", "other": "1218.07"}},
+	}
+	tr := i18n.For(i18n.Russian)
+	card := balancePage(tr, result).text
+	for _, part := range []string{"Частичная оценка ≈ $1 234,56", "2 TON ≈ $6,50", "10 USDT ≈ $9,99", "4 ABC ≈ $1 218,07", "Без оценки · 1", "12:30:00 UTC"} {
+		if !strings.Contains(card, part) {
+			t.Fatalf("missing %q in %s", part, card)
+		}
+	}
+	en := i18n.For(i18n.English)
+	result.USD.Partial = false
+	result.USD.Unpriced = 0
+	result.USD.OldestStale = time.Time{}
+	if !strings.Contains(balancePage(en, result).text, "Wallet value ≈ $1,234.56") {
+		t.Fatal("missing full total")
+	}
+	page := tokensPage(en, service.TokenPage{Wallet: result.Wallet, Jettons: result.Jettons, USD: result.USD})
+	if !strings.Contains(page.text, "4 ABC ≈ $1,218.07") || strings.Contains(page.text, "Wallet value") {
+		t.Fatal(page.text)
 	}
 }
