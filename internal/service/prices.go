@@ -21,6 +21,7 @@ type PriceCache interface {
 }
 
 type PriceService struct {
+	network       wallet.Network
 	provider      PriceProvider
 	cache         PriceCache
 	fresh, maxAge time.Duration
@@ -33,8 +34,15 @@ type lookup struct {
 	quote wallet.Quote
 }
 
-func NewPriceService(provider PriceProvider, cache PriceCache, fresh, maxAge time.Duration) *PriceService {
-	return &PriceService{provider: provider, cache: cache, fresh: fresh, maxAge: maxAge, pending: make(map[string]*lookup)}
+func NewPriceService(network wallet.Network, provider PriceProvider, cache PriceCache, fresh, maxAge time.Duration) *PriceService {
+	return &PriceService{network: network, provider: provider, cache: cache, fresh: fresh, maxAge: maxAge, pending: make(map[string]*lookup)}
+}
+
+func (s *PriceService) Network() wallet.Network { return s.network }
+
+// Pending requests are local to one network. Both cache tiers are shared.
+func (s *PriceService) cacheKey(asset string) string {
+	return s.network.String() + ":usd:" + asset
 }
 
 // Prices shares work by asset even when concurrent wallets only partially
@@ -92,7 +100,15 @@ func (s *PriceService) publish(assets []string, values map[string]wallet.Quote) 
 }
 
 func (s *PriceService) resolve(ctx context.Context, assets []string) {
-	cached, _ := s.cache.GetMany(ctx, assets)
+	keys := make([]string, len(assets))
+	for i, a := range assets {
+		keys[i] = s.cacheKey(a)
+	}
+	rows, _ := s.cache.GetMany(ctx, keys)
+	cached := make(map[string]wallet.Quote, len(assets))
+	for i, a := range assets {
+		cached[a] = rows[keys[i]]
+	}
 	var ready, needed []string
 	for _, a := range assets {
 		q := cached[a]
@@ -133,7 +149,7 @@ func (s *PriceService) update(ctx context.Context, needed []string, prices, cach
 			continue
 		}
 		q.UpdatedAt = now
-		updates[a] = q
+		updates[s.cacheKey(a)] = q
 		out[a] = q
 	}
 	if len(updates) > 0 {

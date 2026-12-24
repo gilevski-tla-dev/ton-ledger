@@ -23,7 +23,7 @@ func NewRedis(addr, password string, db int, fresh, maxAge time.Duration) *Redis
 		DialTimeout: 100 * time.Millisecond, ReadTimeout: 100 * time.Millisecond,
 		WriteTimeout: 100 * time.Millisecond, ContextTimeoutEnabled: true,
 	})
-	return &Redis{client: client, prefix: "price:v1:usd:", fresh: fresh, maxAge: maxAge}
+	return &Redis{client: client, prefix: "price:v2:", fresh: fresh, maxAge: maxAge}
 }
 
 func (r *Redis) Close() error { return r.client.Close() }

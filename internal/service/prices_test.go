@@ -10,6 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/gilevski-tla-dev/ton-ledger/internal/blockchain/ton"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/cache"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/wallet"
 )
@@ -21,7 +22,7 @@ func (f rateFunc) GetPrices(ctx context.Context, a []string) (map[string]wallet.
 }
 
 func testPrices(f rateFunc) *PriceService {
-	return NewPriceService(f, cache.NewFallback(nil), time.Minute, 5*time.Minute)
+	return NewPriceService(ton.Mainnet, f, cache.NewFallback(nil), time.Minute, 5*time.Minute)
 }
 
 func TestPriceAgesAndNegativeCache(t *testing.T) {

@@ -4,49 +4,35 @@ import (
 	"context"
 	"time"
 
+	"github.com/gilevski-tla-dev/ton-ledger/internal/blockchain"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/wallet"
 )
 
-// BalanceProvider receives only public addresses from verified subscriptions.
-type BalanceProvider interface {
-	Balance(ctx context.Context, address string) (wallet.NanoTON, error)
-	Jettons(ctx context.Context, address string, page, pageSize int) (wallet.JettonPage, error)
-	USDT(ctx context.Context, address string) (string, error)
+type BalanceService struct{ wallets *WalletService }
+
+func NewBalanceService(wallets *WalletService) *BalanceService {
+	return &BalanceService{wallets: wallets}
 }
 
-type PriceSource interface {
-	Prices(context.Context, []string) map[string]wallet.Quote
-}
-
-type BalanceService struct {
-	prices   PriceSource
-	wallets  *WalletService
-	provider BalanceProvider
-}
-
-func NewBalanceService(wallets *WalletService, provider BalanceProvider, prices PriceSource) *BalanceService {
-	return &BalanceService{wallets: wallets, provider: provider, prices: prices}
-}
-
-// Provider failures are independent. The method error is reserved for a
-// subscription failure, which must prevent all external requests.
+// Overview keeps independent balance failures. Missing subscriptions and
+// disabled networks return a method error before any external requests.
 type Overview struct {
 	USD       Valuation
 	Wallet    wallet.Wallet
-	TON       wallet.NanoTON
-	TONErr    error
-	Jettons   wallet.JettonPage
-	JettonErr error
+	Native    wallet.Balance
+	NativeErr error
+	Tokens    wallet.TokenPage
+	TokenErr  error
 	CheckedAt time.Time
 }
 
 // AddAndOverview reuses the committed subscription without another database read.
-func (s *BalanceService) AddAndOverview(ctx context.Context, user int64, input string) (Overview, error) {
-	item, err := s.wallets.Add(ctx, user, input)
+func (s *BalanceService) AddAndOverview(ctx context.Context, user int64, network wallet.Network, input string) (Overview, error) {
+	item, err := s.wallets.Add(ctx, user, network, input)
 	if err != nil {
 		return Overview{}, err
 	}
-	return s.overview(ctx, item), nil
+	return s.overview(ctx, item)
 }
 
 func (s *BalanceService) Overview(ctx context.Context, user, id int64) (Overview, error) {
@@ -54,31 +40,35 @@ func (s *BalanceService) Overview(ctx context.Context, user, id int64) (Overview
 	if err != nil {
 		return Overview{}, err
 	}
-	return s.overview(ctx, item), nil
+	return s.overview(ctx, item)
 }
 
-func (s *BalanceService) overview(ctx context.Context, item wallet.Wallet) Overview {
+func (s *BalanceService) overview(ctx context.Context, item wallet.Wallet) (Overview, error) {
+	entry, err := s.wallets.registry.Lookup(item.Network)
+	if err != nil {
+		return Overview{}, err
+	}
 	const previewSize = 3
 	out := Overview{Wallet: item}
-	out.TON, out.TONErr = s.provider.Balance(ctx, item.Address)
-	out.Jettons, out.JettonErr = s.portfolio(ctx, item.Address)
-	if out.TONErr == nil || out.JettonErr == nil {
+	out.Native, out.NativeErr = entry.Provider.NativeBalance(ctx, item.Address)
+	out.Tokens, out.TokenErr = portfolio(ctx, entry.Provider, item.Address)
+	if out.NativeErr == nil || out.TokenErr == nil {
 		out.CheckedAt = time.Now().UTC()
 	}
-	out.USD = s.value(ctx, &out, out.Jettons)
-	if len(out.Jettons.Tokens) > previewSize {
-		out.Jettons.Tokens = out.Jettons.Tokens[:previewSize]
-		out.Jettons.More = true
+	out.USD = value(ctx, entry.Prices, &out, out.Tokens)
+	if len(out.Tokens.Items) > previewSize {
+		out.Tokens.Items = out.Tokens.Items[:previewSize]
+		out.Tokens.More = true
 	}
-	return out
+	return out, nil
 }
 
 type TokenPage struct {
-	USD       Valuation
-	Wallet    wallet.Wallet
-	Page      int
-	Jettons   wallet.JettonPage
-	JettonErr error
+	USD      Valuation
+	Wallet   wallet.Wallet
+	Page     int
+	Tokens   wallet.TokenPage
+	TokenErr error
 }
 
 func (s *BalanceService) Tokens(ctx context.Context, user, id int64, page int) (TokenPage, error) {
@@ -89,28 +79,35 @@ func (s *BalanceService) Tokens(ctx context.Context, user, id int64, page int) (
 	if err != nil {
 		return TokenPage{}, err
 	}
-	tokens, err := s.provider.Jettons(ctx, item.Address, page, 8)
-	if err == nil {
-		if page == 0 && tokens.More && tokens.USDT == "" {
-			s.pinUSDT(ctx, item.Address, &tokens)
-		}
-		tokens = filter(tokens)
+	entry, err := s.wallets.registry.Lookup(item.Network)
+	if err != nil {
+		return TokenPage{}, err
 	}
-	return TokenPage{USD: s.value(ctx, nil, tokens), Wallet: item, Page: page, Jettons: tokens, JettonErr: err}, nil
+	tokens, err := entry.Provider.Tokens(ctx, item.Address, page, 8)
+	if err != nil {
+		return TokenPage{Wallet: item, Page: page, TokenErr: err}, nil
+	}
+	if page == 0 && tokens.More && tokens.Pinned.Contract == "" {
+		pinToken(ctx, entry.Provider, item.Address, &tokens)
+	}
+	tokens = filter(tokens)
+	return TokenPage{USD: value(ctx, entry.Prices, nil, tokens), Wallet: item, Page: page, Tokens: tokens}, nil
 }
 
-func (s *BalanceService) pinUSDT(ctx context.Context, address string, page *wallet.JettonPage) {
-	usd, err := s.provider.USDT(ctx, address)
-	if err != nil {
-		page.USDTUnavailable = true
-		return
+func pinToken(ctx context.Context, provider blockchain.BlockchainProvider, address string, page *wallet.TokenPage) {
+	if p, ok := provider.(blockchain.PinnedProvider); ok {
+		asset, err := p.PinnedToken(ctx, address)
+		if err != nil {
+			page.PinnedUnavailable = true
+			return
+		}
+		page.Pinned = asset
 	}
-	page.USDT = usd
 }
 
 // Fetch the portfolio independently of Telegram's eight-row navigation.
 // A failure after the first page leaves a usable, explicitly partial result.
-func (s *BalanceService) portfolio(ctx context.Context, address string) (wallet.JettonPage, error) {
+func portfolio(ctx context.Context, provider blockchain.BlockchainProvider, address string) (wallet.TokenPage, error) {
 	const size = 100
 	deadline := time.Now().Add(4500 * time.Millisecond)
 	if end, ok := ctx.Deadline(); ok {
@@ -121,48 +118,62 @@ func (s *BalanceService) portfolio(ctx context.Context, address string) (wallet.
 	}
 	scan, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	var all wallet.JettonPage
+	var all wallet.TokenPage
 	seen := make(map[string]bool)
 	for page := 0; ; page++ {
-		part, err := s.provider.Jettons(scan, address, page, size)
+		part, err := provider.Tokens(scan, address, page, size)
 		if err != nil {
 			if page == 0 {
-				return wallet.JettonPage{}, err
+				return wallet.TokenPage{}, err
 			}
 			break
 		}
-		if all.USDT == "" {
-			all.USDT = part.USDT
+		if all.Pinned.Contract == "" {
+			all.Pinned = part.Pinned
 		}
 		before := len(seen)
-		for _, token := range part.Tokens {
-			if seen[token.Master] {
+		for _, token := range part.Items {
+			if seen[token.Contract] {
 				continue
 			}
-			seen[token.Master] = true
-			all.Tokens = append(all.Tokens, token)
+			seen[token.Contract] = true
+			all.Items = append(all.Items, token)
 		}
 		all.More = part.More
 		if !part.More || scan.Err() != nil || (page > 0 && len(seen) == before) {
 			break
 		}
 	}
-	if all.More && all.USDT == "" {
-		s.pinUSDT(scan, address, &all)
+	if all.More && all.Pinned.Contract == "" {
+		pinToken(scan, provider, address, &all)
 	}
 	return filter(all), nil
 }
 
-func filter(result wallet.JettonPage) wallet.JettonPage {
+func hidden(token wallet.Asset) bool {
+	return token.Contract == "" || token.Contract == wallet.Native || token.Invalid || token.Scam || token.NSFW
+}
+
+func filter(result wallet.TokenPage) wallet.TokenPage {
+	if result.Pinned.Contract != "" && hidden(result.Pinned) {
+		result.Pinned = wallet.Asset{}
+		result.Hidden++
+	}
 	// Keep the provider's page boundaries and never modify a cached slice.
-	visible := make([]wallet.Jetton, 0, len(result.Tokens))
-	for _, token := range result.Tokens {
-		if token.Invalid || token.Scam || token.NSFW {
+	visible := make([]wallet.Asset, 0, len(result.Items))
+	for _, token := range result.Items {
+		if token.Contract == result.Pinned.Contract && token.Contract != "" {
+			continue
+		}
+		if hidden(token) {
 			result.Hidden++
 			continue
 		}
+		if token.DisplayContract == "" {
+			token.DisplayContract = token.Contract
+		}
 		visible = append(visible, token)
 	}
-	result.Tokens = visible
+	result.Items = visible
 	return result
 }

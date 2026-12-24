@@ -6,11 +6,8 @@ import (
 	"time"
 )
 
-const (
-	NativeTON = "ton"
-	// Mainnet master published at https://tether.to/en/supported-protocols/
-	USDTMaster = "0:b113a994b5024a16719f69139328eb759596c38a25f59028b146fecdc3621dfe"
-)
+// Native is reserved for the chain's own coin. Tokens use canonical contract IDs.
+const Native = "native"
 
 // Quote preserves the provider's decimal representation. Missing is only set
 // for a confirmed absence in a successful response, never a transport error.

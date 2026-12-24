@@ -7,8 +7,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gilevski-tla-dev/ton-ledger/internal/blockchain"
+	"github.com/gilevski-tla-dev/ton-ledger/internal/blockchain/ton"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/i18n"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/service"
+	"github.com/gilevski-tla-dev/ton-ledger/internal/toncenter"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/wallet"
 )
 
@@ -59,8 +62,8 @@ func checkPersistence(t *testing.T, connect func(context.Context) (*Store, error
 	}
 	check(s, second, i18n.English)
 	const zero = "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c"
-	wallets := service.NewWalletService(s, 1)
-	original, err := wallets.Add(ctx, first, zero)
+	wallets := service.NewWalletService(s, 1, storageNetworks(t))
+	original, err := wallets.Add(ctx, first, ton.Mainnet, zero)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -97,18 +100,18 @@ func checkPersistence(t *testing.T, connect func(context.Context) (*Store, error
 func checkWallets(t *testing.T, ctx context.Context, s *Store, first, second int64, original wallet.Wallet) {
 	t.Helper()
 	raw := "0:" + strings.Repeat("0", 64)
-	wallets := service.NewWalletService(s, 1)
+	wallets := service.NewWalletService(s, 1, storageNetworks(t))
 	list, err := wallets.List(ctx, first)
 	items := list.Items
 	if err != nil || len(items) != 1 || items[0].Label != "Мой" || items[0].Address != raw || items[0].ID != original.ID {
 		t.Fatalf("restart: %+v %v", items, err)
 	}
 	for _, input := range []string{raw, "UQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJKZ"} {
-		if _, err := wallets.Add(ctx, first, input); !errors.Is(err, wallet.ErrDuplicate) {
+		if _, err := wallets.Add(ctx, first, ton.Mainnet, input); !errors.Is(err, wallet.ErrDuplicate) {
 			t.Fatalf("duplicate: %v", err)
 		}
 	}
-	other, err := wallets.Add(ctx, second, raw)
+	other, err := wallets.Add(ctx, second, ton.Mainnet, raw)
 	if err != nil || other.ID == original.ID {
 		t.Fatalf("shared address: %v", err)
 	}
@@ -132,7 +135,7 @@ func checkWallets(t *testing.T, ctx context.Context, s *Store, first, second int
 	}
 	results := make(chan error, 2)
 	for _, digit := range []string{"1", "2"} {
-		go func() { _, err := wallets.Add(ctx, first, "0:"+strings.Repeat(digit, 64)); results <- err }()
+		go func() { _, err := wallets.Add(ctx, first, ton.Mainnet, "0:"+strings.Repeat(digit, 64)); results <- err }()
 	}
 	a, b := <-results, <-results
 	if !(a == wallet.ErrLimit && b == nil || b == wallet.ErrLimit && a == nil) {
@@ -142,4 +145,13 @@ func checkWallets(t *testing.T, ctx context.Context, s *Store, first, second int
 	if err := s.pool.QueryRowContext(ctx, "SELECT count(*) FROM wallet_addresses").Scan(&count); err != nil || count != 2 {
 		t.Fatalf("unexpected address count %d %v", count, err)
 	}
+}
+
+func storageNetworks(t *testing.T) *blockchain.Registry {
+	t.Helper()
+	r, err := blockchain.NewRegistry(blockchain.Entry{Provider: ton.New(toncenter.New(""))})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
 }

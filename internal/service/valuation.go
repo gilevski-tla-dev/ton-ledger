@@ -3,10 +3,15 @@ package service
 import (
 	"context"
 	"math/big"
+	"regexp"
 	"time"
 
+	"github.com/gilevski-tla-dev/ton-ledger/internal/blockchain"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/wallet"
 )
+
+// Accept bounded, unsigned decimal amounts from adapters.
+var amountPattern = regexp.MustCompile(`^[0-9]{1,256}(\.[0-9]{1,256})?$`)
 
 // Values are rounded only after multiplication. Total is rounded separately
 // from the exact sum. An empty total means there was no usable valuation.
@@ -18,25 +23,18 @@ type Valuation struct {
 	OldestStale time.Time
 }
 
-func (s *BalanceService) value(ctx context.Context, overview *Overview, page wallet.JettonPage) Valuation {
+func value(ctx context.Context, source blockchain.PriceSource, overview *Overview, page wallet.TokenPage) Valuation {
 	v := Valuation{Values: make(map[string]string)}
 	var assets []string
 	amounts := make(map[string]*big.Rat)
-	if overview != nil {
-		v.Partial = overview.TONErr != nil || overview.JettonErr != nil || page.More
-		if overview.TONErr == nil {
-			if overview.TON == 0 {
-				v.Values[wallet.NativeTON] = "0.00"
-			} else {
-				assets = append(assets, wallet.NativeTON)
-				amounts[wallet.NativeTON] = new(big.Rat).SetFrac(new(big.Int).SetUint64(uint64(overview.TON)), big.NewInt(1_000_000_000))
-			}
-		}
-	}
 	add := func(asset, amount string) {
-		n, ok := new(big.Rat).SetString(amount)
-		if !ok || asset == "" {
+		if asset == "" || !amountPattern.MatchString(amount) {
 			v.Unpriced++
+			return
+		}
+		n, _ := new(big.Rat).SetString(amount)
+		if n.Sign() == 0 {
+			v.Values[asset] = "0.00"
 			return
 		}
 		if amounts[asset] == nil {
@@ -44,19 +42,29 @@ func (s *BalanceService) value(ctx context.Context, overview *Overview, page wal
 			amounts[asset] = n
 		}
 	}
-	if page.USDT != "" {
-		add(wallet.USDTMaster, page.USDT)
+	if overview != nil {
+		v.Partial = overview.NativeErr != nil || overview.TokenErr != nil || page.More
+		if overview.NativeErr == nil {
+			add(wallet.Native, overview.Native.Amount)
+		}
 	}
-	for _, t := range page.Tokens {
+	if t := page.Pinned; t.Contract != "" {
+		if t.BaseUnits {
+			v.Unpriced++
+		} else {
+			add(t.Contract, t.Amount)
+		}
+	}
+	for _, t := range page.Items {
 		if t.BaseUnits {
 			v.Unpriced++
 			continue
 		}
-		add(t.Master, t.Amount)
+		add(t.Contract, t.Amount)
 	}
 	var prices map[string]wallet.Quote
-	if len(assets) > 0 && s.prices != nil {
-		prices = s.prices.Prices(ctx, assets)
+	if len(assets) > 0 && source != nil {
+		prices = source.Prices(ctx, assets)
 	}
 	sum := new(big.Rat)
 	valued := 0
@@ -75,7 +83,7 @@ func (s *BalanceService) value(ctx context.Context, overview *Overview, page wal
 			v.OldestStale = q.UpdatedAt
 		}
 	}
-	v.Partial = v.Partial || v.Unpriced > 0 || page.USDTUnavailable
+	v.Partial = v.Partial || v.Unpriced > 0 || page.PinnedUnavailable
 	if overview != nil && (valued > 0 || !v.Partial) {
 		v.Total = sum.FloatString(2)
 	}

@@ -9,10 +9,11 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/gilevski-tla-dev/ton-ledger/internal/blockchain/ton"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/wallet"
 )
 
-const usdtMaster = wallet.USDTMaster
+const usdtMaster = ton.USDTMaster
 
 type jettonResponse struct {
 	Wallets []struct {
@@ -36,16 +37,16 @@ type jettonMetadata struct {
 	} `json:"token_info"`
 }
 
-func (c *Client) Jettons(ctx context.Context, address string, page, pageSize int) (wallet.JettonPage, error) {
-	raw, err := wallet.Normalize(address)
+func (c *Client) Jettons(ctx context.Context, address string, page, pageSize int) (ton.JettonPage, error) {
+	raw, err := ton.Normalize(address)
 	if err != nil || page < 0 || pageSize < 1 || pageSize > 100 || page > (1<<31-1)/pageSize {
-		return wallet.JettonPage{}, wallet.ErrAddress
+		return ton.JettonPage{}, wallet.ErrAddress
 	}
 	return c.jettonQuery(ctx, raw, page, pageSize, false)
 }
 
 func (c *Client) USDT(ctx context.Context, address string) (string, error) {
-	raw, err := wallet.Normalize(address)
+	raw, err := ton.Normalize(address)
 	if err != nil {
 		return "", err
 	}
@@ -53,7 +54,7 @@ func (c *Client) USDT(ctx context.Context, address string) (string, error) {
 	return result.USDT, err
 }
 
-func (c *Client) jettonQuery(ctx context.Context, owner string, page, pageSize int, onlyUSDT bool) (wallet.JettonPage, error) {
+func (c *Client) jettonQuery(ctx context.Context, owner string, page, pageSize int, onlyUSDT bool) (ton.JettonPage, error) {
 	q := url.Values{
 		"owner_address":        {owner},
 		"exclude_zero_balance": {"true"},
@@ -66,42 +67,42 @@ func (c *Client) jettonQuery(ctx context.Context, owner string, page, pageSize i
 	}
 	body, err := c.get(ctx, "jetton/wallets", q)
 	if err != nil {
-		return wallet.JettonPage{}, err
+		return ton.JettonPage{}, err
 	}
 	defer body.Close()
 	return decodeJettons(body, owner, pageSize, onlyUSDT)
 }
 
-func decodeJettons(body io.Reader, owner string, pageSize int, onlyUSDT bool) (wallet.JettonPage, error) {
+func decodeJettons(body io.Reader, owner string, pageSize int, onlyUSDT bool) (ton.JettonPage, error) {
 	const maxBytes = 4 << 20
 	var result jettonResponse
 	b, err := io.ReadAll(io.LimitReader(body, maxBytes+1))
 	if err != nil || len(b) > maxBytes || json.Unmarshal(b, &result) != nil {
-		return wallet.JettonPage{}, errUnavailable
+		return ton.JettonPage{}, errUnavailable
 	}
 	if result.Wallets == nil || len(result.Wallets) > pageSize+1 || (onlyUSDT && len(result.Wallets) > 1) {
-		return wallet.JettonPage{}, errUnavailable
+		return ton.JettonPage{}, errUnavailable
 	}
-	out := wallet.JettonPage{More: len(result.Wallets) > pageSize}
+	out := ton.JettonPage{More: len(result.Wallets) > pageSize}
 	for i, row := range result.Wallets {
 		if i == pageSize {
 			break
 		}
-		got, err := wallet.Normalize(row.Owner)
+		got, err := ton.Normalize(row.Owner)
 		if err != nil || got != owner {
-			return wallet.JettonPage{}, errUnavailable
+			return ton.JettonPage{}, errUnavailable
 		}
-		master, err := wallet.Normalize(row.Master)
+		master, err := ton.Normalize(row.Master)
 		n := row.Balance.String()
 		if err != nil || !digits.MatchString(n) || (onlyUSDT && master != usdtMaster) {
-			return wallet.JettonPage{}, errUnavailable
+			return ton.JettonPage{}, errUnavailable
 		}
 		if n == "0" {
 			continue
 		}
 		if master == usdtMaster {
 			if out.USDT != "" {
-				return wallet.JettonPage{}, errUnavailable
+				return ton.JettonPage{}, errUnavailable
 			}
 			out.USDT = decimal(n, 6)
 			continue
@@ -117,8 +118,8 @@ func decodeJettons(body io.Reader, owner string, pageSize int, onlyUSDT bool) (w
 
 // Only the master metadata can describe the token. Never trust a wallet's
 // symbol as proof of identity or infer a missing decimal scale from it.
-func (meta jettonMetadata) token(master, n string) wallet.Jetton {
-	token := wallet.Jetton{Master: master, Amount: n, BaseUnits: true}
+func (meta jettonMetadata) token(master, n string) wallet.Asset {
+	token := wallet.Asset{Contract: master, Amount: n, BaseUnits: true}
 
 	for _, info := range meta.Info {
 		if info.Type != "jetton_masters" {

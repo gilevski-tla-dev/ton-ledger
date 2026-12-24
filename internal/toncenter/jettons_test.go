@@ -10,7 +10,7 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/gilevski-tla-dev/ton-ledger/internal/wallet"
+	"github.com/gilevski-tla-dev/ton-ledger/internal/blockchain/ton"
 )
 
 func row(master, amount string) string {
@@ -18,7 +18,7 @@ func row(master, amount string) string {
 }
 
 func TestJettonAmounts(t *testing.T) {
-	master, err := wallet.Normalize("EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs")
+	master, err := ton.Normalize("EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs")
 	if err != nil || master != usdtMaster {
 		t.Fatal("unexpected USDT master")
 	}
@@ -43,7 +43,7 @@ func TestJettonAmounts(t *testing.T) {
 	if got := page.Tokens[1]; got.Amount != "0.000001" || got.Symbol != "" {
 		t.Fatal("untrusted USDT symbol or wrong decimals")
 	}
-	if got := page.Tokens[2]; !got.Scam || got.Master != spam {
+	if got := page.Tokens[2]; !got.Scam || got.Contract != spam {
 		t.Fatal("missing scam flag")
 	}
 	if got := page.Tokens[3]; got.Amount != "123456789012345678901234567890" || !got.BaseUnits || got.Symbol != "" {

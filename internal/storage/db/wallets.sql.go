@@ -21,17 +21,23 @@ func (q *Queries) CountWallets(ctx context.Context, telegramID int64) (int64, er
 }
 
 const ensureAddress = `-- name: EnsureAddress :exec
-INSERT INTO wallet_addresses (address) VALUES ($1)
-ON CONFLICT (network, address) DO NOTHING
+INSERT INTO wallet_addresses (blockchain, network, address) VALUES ($1, $2, $3)
+ON CONFLICT (blockchain, network, address) DO NOTHING
 `
 
-func (q *Queries) EnsureAddress(ctx context.Context, address string) error {
-	_, err := q.db.ExecContext(ctx, ensureAddress, address)
+type EnsureAddressParams struct {
+	Blockchain string
+	Network    string
+	Address    string
+}
+
+func (q *Queries) EnsureAddress(ctx context.Context, arg EnsureAddressParams) error {
+	_, err := q.db.ExecContext(ctx, ensureAddress, arg.Blockchain, arg.Network, arg.Address)
 	return err
 }
 
 const getWallet = `-- name: GetWallet :one
-SELECT s.id, a.address, s.label FROM wallet_subscriptions s
+SELECT s.id, a.blockchain, a.network, a.address, s.label FROM wallet_subscriptions s
 JOIN wallet_addresses a ON a.id = s.address_id
 WHERE s.telegram_id = $1 AND s.id = $2
 `
@@ -42,28 +48,38 @@ type GetWalletParams struct {
 }
 
 type GetWalletRow struct {
-	ID      int64
-	Address string
-	Label   string
+	ID         int64
+	Blockchain string
+	Network    string
+	Address    string
+	Label      string
 }
 
 func (q *Queries) GetWallet(ctx context.Context, arg GetWalletParams) (GetWalletRow, error) {
 	row := q.db.QueryRowContext(ctx, getWallet, arg.TelegramID, arg.ID)
 	var i GetWalletRow
-	err := row.Scan(&i.ID, &i.Address, &i.Label)
+	err := row.Scan(
+		&i.ID,
+		&i.Blockchain,
+		&i.Network,
+		&i.Address,
+		&i.Label,
+	)
 	return i, err
 }
 
 const listWallets = `-- name: ListWallets :many
-SELECT s.id, a.address, s.label FROM wallet_subscriptions s
+SELECT s.id, a.blockchain, a.network, a.address, s.label FROM wallet_subscriptions s
 JOIN wallet_addresses a ON a.id = s.address_id
 WHERE s.telegram_id = $1 ORDER BY s.id
 `
 
 type ListWalletsRow struct {
-	ID      int64
-	Address string
-	Label   string
+	ID         int64
+	Blockchain string
+	Network    string
+	Address    string
+	Label      string
 }
 
 func (q *Queries) ListWallets(ctx context.Context, telegramID int64) ([]ListWalletsRow, error) {
@@ -75,7 +91,13 @@ func (q *Queries) ListWallets(ctx context.Context, telegramID int64) ([]ListWall
 	var items []ListWalletsRow
 	for rows.Next() {
 		var i ListWalletsRow
-		if err := rows.Scan(&i.ID, &i.Address, &i.Label); err != nil {
+		if err := rows.Scan(
+			&i.ID,
+			&i.Blockchain,
+			&i.Network,
+			&i.Address,
+			&i.Label,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -138,18 +160,25 @@ func (q *Queries) RenameWallet(ctx context.Context, arg RenameWalletParams) (int
 const subscribe = `-- name: Subscribe :one
 INSERT INTO wallet_subscriptions (telegram_id, address_id)
 SELECT $1::bigint, id FROM wallet_addresses
-WHERE network = 'mainnet' AND address = $2
+WHERE blockchain = $2 AND network = $3 AND address = $4
 ON CONFLICT (telegram_id, address_id) DO NOTHING
 RETURNING id
 `
 
 type SubscribeParams struct {
 	TelegramID int64
+	Blockchain string
+	Network    string
 	Address    string
 }
 
 func (q *Queries) Subscribe(ctx context.Context, arg SubscribeParams) (int64, error) {
-	row := q.db.QueryRowContext(ctx, subscribe, arg.TelegramID, arg.Address)
+	row := q.db.QueryRowContext(ctx, subscribe,
+		arg.TelegramID,
+		arg.Blockchain,
+		arg.Network,
+		arg.Address,
+	)
 	var id int64
 	err := row.Scan(&id)
 	return id, err

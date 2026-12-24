@@ -4,11 +4,11 @@
 
 One Go process polls Telegram for messages and button clicks in private chats. Before polling, it connects to the local PostgreSQL database through the pgx driver and applies embedded Goose migrations. The application and migrations share a single connection pool with up to eight connections.
 
-The bot is a modular monolith. `cmd/bot/main.go` wires the PostgreSQL store and TON Center client alongside the TonAPI client and cache adapters. The services depend on the Go standard library and the `wallet` domain package. Telegram, SQL drivers and HTTP clients stay outside the services.
+The bot is a modular monolith. `cmd/bot/main.go` wires the PostgreSQL store and TON Center client alongside the TonAPI client and cache adapters. The services depend on the `wallet` domain types and the `blockchain` registry and interfaces. Telegram, SQL drivers and HTTP clients stay outside the services.
 
 - `internal/telegram` handles commands, callback data, prompts, localization, keyboards and delivery. It accesses language preferences through `LanguageStore`.
-- [WalletService](../internal/service/wallets.go) validates input using the domain helpers and manages subscriptions through `WalletRepository`. It owns the subscription limit.
-- [BalanceService](../internal/service/balances.go) resolves subscriptions through `WalletService` and requests public data through `BalanceProvider`. It filters tokens and computes USD valuations.
+- [WalletService](../internal/service/wallets.go) normalizes addresses with the selected adapter, validates labels and manages subscriptions through `WalletRepository`. It owns the subscription limit.
+- [BalanceService](../internal/service/balances.go) resolves subscriptions through `WalletService` and requests public data through `BlockchainProvider`. It filters tokens and computes USD valuations.
 - [PriceService](../internal/service/prices.go) coordinates `PriceProvider` and `PriceCache`. It owns freshness, request coalescing and fallback to stale quotes.
 - `internal/storage` executes sqlc-generated queries and controls transactions. `internal/toncenter` handles HTTP requests, rate limits, response validation and conversion to domain types.
 
@@ -18,19 +18,41 @@ The go-telegram/bot SDK polls and routes updates in arrival order. Handlers enqu
 
 Menu replies are best effort. Telegram can confirm updates while work is still in memory, so a restart may lose pending replies. A rate-limited send is retried once after the requested delay. Application logs omit raw SDK errors, request URLs and message bodies.
 
+## Adding a network
+
+The immutable [registry](../internal/blockchain/registry.go) is the source of truth for enabled networks. Only TON mainnet is registered in production. Telegram lists entries in registration order. A disabled network stays visible on existing subscriptions and users can remove them. A missing provider never redirects a request to another network.
+
+1. Add an adapter in `internal/blockchain/<chain>` implementing `blockchain.BlockchainProvider`. Return a stable `wallet.Network{Chain, Environment}` from `Info()` with the display name, provider name for the privacy notice and an optional address hint. Both identifiers must match `^[a-z0-9][a-z0-9_-]{0,23}$` to fit Telegram callbacks. Treat them as permanent database keys.
+2. Implement local validation in `NormalizeAddress`. Return the canonical key or `wallet.ErrAddress`. Use `DisplayAddress` for the public form. Keep case when the chain requires it. Pass only canonical addresses to the balance client.
+3. Implement `NativeBalance` and zero-based `Tokens(ctx, address, page, size)`. Honor deadlines, validate ownership of returned data and set `More` when another page exists. Return unsigned decimal strings in display units. Use `BaseUnits` for tokens with unknown decimals. Token identity comes from the canonical contract, with `native` reserved for the network coin. Set `DisplayContract` when the public format differs. A chain can supply a featured token in `Pinned` and optionally implement `PinnedProvider` for incomplete scans.
+4. For USD values, implement `service.PriceProvider.GetPrices` for native and contract IDs. Return an error on request failure. Omit unknown assets only on success. Create one `PriceService` per network using the shared cache. An entry without prices can still display balances.
+5. Register the adapter in [cmd/bot/main.go](../cmd/bot/main.go). The registry rejects duplicate IDs and mismatched price networks. Adding a standard network needs no handler, SQL or cache changes.
+
+For example, given an initialized provider and rate client, append this entry to the existing registry arguments.
+
+```go
+blockchain.Entry{
+    Provider: provider,
+    Prices: service.NewPriceService(provider.Info().ID, rates, sharedCache,
+        cfg.PriceCacheTTL, cfg.PriceCacheStaleTTL),
+},
+```
+
+Use the [offline network tests](../internal/telegram/networks_test.go) as a reference. They exercise identical account and contract IDs across chains and environments, address retries, refresh, token navigation and disabled networks. Run `make check`, then `make test-db` and `make test-redis` with the local services running.
+
 ## Wallet subscriptions
 
-The [address parser](../internal/wallet/wallet.go) normalizes supported mainnet formats to lowercase raw addresses. PostgreSQL stores one address per network and one subscription per user and address. The subscription owns the label. Every lookup, rename and removal uses both the Telegram ID and the subscription ID. Deleting a subscription leaves the shared public address row intact. Future monitoring jobs should select only addresses with active subscriptions. Watching an address does not prove ownership.
+The [TON address parser](../internal/blockchain/ton/address.go) normalizes supported mainnet formats to lowercase raw addresses. Each adapter defines its own canonical form. PostgreSQL identifies an address by `(blockchain, network, address)` and keeps one subscription per user and address row. [Migration 3](../internal/storage/migrations/00003_blockchains.sql) assigns existing addresses to `ton:mainnet` in place. Downgrade refuses to discard other networks. The subscription owns the label. Every lookup, rename and removal uses both the Telegram ID and the subscription ID. Deleting a subscription leaves the shared public address row intact. Future monitoring jobs should select only addresses with active subscriptions. Watching an address does not prove ownership.
 
 Each addition runs in a read-committed transaction. A row lock on the user serializes concurrent additions for that user. A unique constraint rejects equivalent duplicates. After insertion, the repository passes the count to the limit check supplied by `WalletService` while it still holds the lock. A failed check rolls back the entire transaction. This order gives duplicate errors priority even at the limit. The limit shown in the menu is advisory.
 
-The bot keeps a pending address or rename prompt in memory per private chat for up to five minutes. It stores only the operation and subscription ID. A menu action, cancellation or restart clears the prompt. Telegram buttons reference subscription IDs so an old confirmation cannot remove a newly created subscription for the same address.
+The bot keeps a pending address or rename prompt in memory per private chat for up to five minutes. An address prompt retains the selected network across validation retries. A rename prompt retains the subscription ID. A menu action, cancellation or restart clears the prompt. Telegram buttons reference subscription IDs so an old confirmation cannot remove a newly created subscription for the same address.
 
 ## Automatic balances
 
-Adding a wallet loads balances from the committed subscription without a second database read. For an existing wallet, `BalanceService` resolves the subscription ID against the caller's Telegram ID before contacting [TON Center](../internal/toncenter/client.go). The list of saved addresses stays local. Refreshing a card repeats the lookups. The bot stores no balance history.
+Adding a wallet loads balances from the committed subscription without a second database read. For an existing wallet, `BalanceService` resolves the subscription ID against the caller's Telegram ID before calling the provider for the stored network. The list of saved addresses stays local. Refreshing a card repeats the lookups. The bot stores no balance history.
 
-The client checks the address in `GET /api/v3/accountStates` and the owner of each row in [GET /api/v3/jetton/wallets](https://docs.ton.org/api/v3/jettons/get-jetton-wallets). It uses integer nanotons and decimal strings for jetton quantities. Token symbols are restricted to short plain text. The client identifies USDT by its master address and passes metadata flags to the service.
+For TON, the [TON Center client](../internal/toncenter/client.go) checks the address in `GET /api/v3/accountStates` and the owner of each row in [GET /api/v3/jetton/wallets](https://docs.ton.org/api/v3/jettons/get-jetton-wallets). It uses integer nanotons and decimal strings for jetton quantities. Token symbols are restricted to short plain text. The client identifies USDT by its master address and passes metadata flags to the service.
 
 The overview fetches up to 100 jettons per page, with one extra row to detect more pages. It consolidates duplicate master addresses and tracks USDT separately. If a scan ends early, the service keeps the pages already loaded and marks the result incomplete. Telegram token navigation still uses eight-row pages. A separate USDT lookup can fill a missing first-page balance when more pages exist. Invalid, scam and NSFW entries are excluded before valuation and preview selection.
 
@@ -40,7 +62,7 @@ The seven-second handler deadline covers database reads, balances and quotes. TO
 
 `BalanceService` requests prices for the native asset, the official USDT master and other visible masters with known decimals. The TonAPI adapter maps the native asset to `gram` in the rates query and accepts both native names in responses. Jettons are matched by normalized address. The adapter limits responses to 1 MiB, declines redirects and uses a separate two-second HTTP timeout.
 
-Price lookups share an in-flight result per asset within one bot process. A Redis MGET reads all requested keys under `price:v1:usd:`. Fresh hits return without a rates request. The remaining identifiers are batched in groups of up to 100. A successful response writes prices and confirmed absences via pipelined SET with expiry. Lookups that fail leave earlier prices intact.
+Each network has its own in-flight price requests. Redis and the local fallback share the same logical key `<chain>:<environment>:usd:<asset>`. Redis adds a `price:v2:` prefix. For example, a native TON lookup uses `price:v2:ton:mainnet:usd:native`. Old keys expire automatically. A Redis MGET reads all requested keys. Fresh hits return without a rates request. The remaining identifiers are batched in groups of up to 100. A successful response writes prices and confirmed absences via pipelined SET with expiry. Lookups that fail leave earlier prices intact.
 
 Each entry records the exact decimal string and retrieval time. Positive quotes expire at five minutes and become stale at one minute by default. Negative entries expire at one minute. Redis reads and writes have a 150 ms budget each. A local LRU mirrors successful reads and all writes. The bot skips Redis for 30 seconds after a cache error and prefers the newest timestamp on recovery.
 

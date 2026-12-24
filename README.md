@@ -2,7 +2,7 @@
 
 A watch-only Telegram bot for tracking public TON addresses. The project aims to show balances, notify subscribers about transfers and swaps, and deliver daily summaries. It will never require seed phrases, private keys or transaction signing.
 
-**Status — v0.5.0 in progress.** Telegram users can save public TON mainnet addresses, rename them and remove them from their own list. PostgreSQL keeps each user's language and list across restarts. Wallet cards show TON, USDT and other jetton balances with estimated USD values. NFTs and notifications are planned. See the [roadmap](docs/roadmap.md).
+**Status — multichain architecture, TON mainnet enabled.** Telegram users can save public TON mainnet addresses, rename them and remove them from their own list. PostgreSQL keeps each user's language and list across restarts. Wallet cards show TON, USDT and other jetton balances with estimated USD values. NFTs and notifications are planned. See the [roadmap](docs/roadmap.md).
 
 ## Run locally
 
@@ -19,11 +19,11 @@ The bot uses [long polling](https://core.telegram.org/bots/api#getupdates). Run 
 ## Manage addresses
 
 1. Send `/wallets` in a private chat or open **My wallets** from `/start`.
-2. Tap **Add address** and send only a public address. Never send a seed phrase or private key. Use **Cancel** or `/cancel` to stop. Prompts expire after five minutes.
+2. Tap **Add address**, choose **TON · mainnet** and send only a public address for that network. Never send a seed phrase or private key. Use **Cancel** or `/cancel` to stop. Prompts expire after five minutes.
 3. Choose **Rename** and send a name of 1–40 printable characters. Each user has a separate name for the same address.
 4. Open the list again and select an entry to view the full user-friendly address. Choose **Remove** and confirm to remove your subscription. This only changes your list.
 
-Telegram displays saved addresses in URL-safe, non-bounceable form (`UQ…` for workchain 0 and `Uf…` for workchain -1). Even if you added an `EQ…` or raw address, the displayed address identifies the same account. PostgreSQL keeps the raw address for duplicate detection.
+For TON, Telegram displays saved addresses in URL-safe, non-bounceable form (`UQ…` for workchain 0 and `Uf…` for workchain -1). Even if you added an `EQ…` or raw address, the displayed address identifies the same account. PostgreSQL keeps the raw address for duplicate detection.
 
 The bot accepts raw addresses on workchains 0 and -1 and checksummed user-friendly addresses in standard or URL-safe Base64. It treats raw addresses as mainnet and rejects test-only flags. Different formats of one address count once. Validation is local and does not check whether an account is active.
 
@@ -43,7 +43,7 @@ The total includes TON, USDT at its quoted rate and eligible jettons across page
 
 A **Partial estimate** covers available amounts when balances, token precision or prices are missing. **Value unavailable** means the bot cannot price any positive holding or confirm an empty wallet. The seven-second data budget also applies to large portfolios. Tap **🔄 Refresh** to retry. Balances are fetched again and fresh quotes are reused.
 
-All chats share prices for 60 seconds by default. If a refresh fails, the bot can use a saved quote less than five minutes old and shows its original UTC time. Missing quotes from a successful lookup are cached for 60 seconds. Failures never extend a quote's lifetime.
+All chats on the same blockchain and network share prices for 60 seconds by default. If a refresh fails, the bot can use a saved quote less than five minutes old and shows its original UTC time. Missing quotes from a successful lookup are cached for 60 seconds. Failures never extend a quote's lifetime.
 
 Run `make redis-up` to start the local Redis cache at `127.0.0.1:6379`. This adds a generated `REDIS_PASSWORD` if an existing `.env` lacks the setting. Run `make test-redis` to check the cache with temporary keys. Redis uses 64 MB with LRU eviction and no disk persistence. During outages the bot uses up to 4096 local entries and retries Redis on the next lookup after 30 seconds. `make db-down` stops both services.
 
@@ -59,7 +59,7 @@ make migrate
 make test-db
 ```
 
-The migration command applies the same embedded Goose migrations as normal startup. The integration test creates an isolated schema, saves a language and a named address, reopens the pool and reapplies migrations. It checks persistence, duplicate detection, user isolation and concurrent additions at the wallet limit. It removes its schema on exit.
+The migration command applies the same embedded Goose migrations as normal startup. Migration 3 assigns existing addresses to TON mainnet and preserves subscription IDs and labels. Stop older bot versions before upgrading because new address writes require an explicit blockchain and network. The integration test creates an isolated schema, saves a language and a named address, reopens the pool and reapplies migrations. The tests check the upgrade from migration 2, cross-network address reuse, persistence, duplicate detection, user isolation and concurrent additions at the wallet limit. It removes its schema on exit.
 
 ## Offline checks
 
@@ -101,7 +101,7 @@ Start at [cmd/bot/main.go](cmd/bot/main.go). The [config package](internal/confi
 - [Bot setup](internal/telegram/bot.go) configures [go-telegram/bot](https://github.com/go-telegram/bot) for long polling. [Handlers](internal/telegram/handlers.go) route commands and button clicks. [Queues](internal/telegram/queues.go) preserve order per chat.
 - [Menus](internal/telegram/menu.go) use [English and Russian text](internal/i18n/messages.go). The [conversation test](internal/telegram/bot_test.go) runs the SDK with a simulated HTTP transport.
 - [Wallet handlers](internal/telegram/wallets.go) call [WalletService](internal/service/wallets.go) for subscriptions and [BalanceService](internal/service/balances.go) for wallet overviews and token pages. Run `go test ./internal/service` to test these workflows offline.
-- The [wallet package](internal/wallet/wallet.go) defines address and label validation, domain errors and balance types. [TON Center](internal/toncenter/jettons.go) converts provider responses to those types.
+- The [wallet package](internal/wallet/wallet.go) defines network IDs, subscriptions, label validation and balance types. The [registry](internal/blockchain/registry.go) supplies the network menu and routes balance and price lookups. See [Adding a network](docs/architecture.md#adding-a-network) and the [TON adapter](internal/blockchain/ton/provider.go).
 - [Storage](internal/storage/storage.go) uses the pgx driver with `database/sql`. Edit [SQL queries](internal/storage/queries/users.sql) and add new [Goose migrations](internal/storage/migrations) for schema changes. Run `make generate` to regenerate the checked-in sqlc code. This uses sqlc v1.31.1. With that version installed locally, use `make generate SQLC=sqlc`.
 - `make check` checks formatting, runs Go vet and tests with the race detector. The race detector requires a C compiler.
 - `make build` writes the executable to `bin/ton-ledger`.

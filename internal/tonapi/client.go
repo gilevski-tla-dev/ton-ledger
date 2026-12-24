@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gilevski-tla-dev/ton-ledger/internal/blockchain/ton"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/wallet"
 )
 
@@ -67,10 +68,10 @@ func (c *Client) GetPrices(ctx context.Context, assets []string) (map[string]wal
 	requested := make(map[string]bool, len(assets))
 	for i, a := range assets {
 		requested[a] = true
-		if a == wallet.NativeTON {
+		if a == wallet.Native {
 			tokens[i] = "gram"
 		} else {
-			raw, err := wallet.Normalize(a)
+			raw, err := ton.Normalize(a)
 			if err != nil || raw != a {
 				return nil, wallet.ErrAddress
 			}
@@ -111,9 +112,9 @@ func (c *Client) GetPrices(ctx context.Context, assets []string) (map[string]wal
 	}
 	quotes := make(map[string]wallet.Quote)
 	for token, rate := range body.Rates {
-		asset := wallet.NativeTON
+		asset := wallet.Native
 		if !strings.EqualFold(token, "gram") && !strings.EqualFold(token, "ton") {
-			asset, err = wallet.Normalize(token)
+			asset, err = ton.Normalize(token)
 			if err != nil {
 				continue
 			}

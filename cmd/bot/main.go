@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/gilevski-tla-dev/ton-ledger/internal/blockchain"
+	"github.com/gilevski-tla-dev/ton-ledger/internal/blockchain/ton"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/cache"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/config"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/service"
@@ -70,10 +72,18 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, migrateOnl
 	if migrateOnly {
 		return nil
 	}
-	wallets := service.NewWalletService(store, cfg.MaxWalletsPerUser)
+
 	redis := cache.NewRedis(cfg.RedisAddr, cfg.RedisPassword, cfg.RedisDB, cfg.PriceCacheTTL, cfg.PriceCacheStaleTTL)
 	defer redis.Close()
-	prices := service.NewPriceService(tonapi.New(cfg.TONAPIKey), cache.NewFallback(redis), cfg.PriceCacheTTL, cfg.PriceCacheStaleTTL)
-	balances := service.NewBalanceService(wallets, toncenter.New(cfg.TONCenterAPIKey), prices)
+	sharedCache := cache.NewFallback(redis)
+	tonPrices := service.NewPriceService(ton.Mainnet, tonapi.New(cfg.TONAPIKey), sharedCache, cfg.PriceCacheTTL, cfg.PriceCacheStaleTTL)
+	registry, err := blockchain.NewRegistry(
+		blockchain.Entry{Provider: ton.New(toncenter.New(cfg.TONCenterAPIKey)), Prices: tonPrices},
+	)
+	if err != nil {
+		return err
+	}
+	wallets := service.NewWalletService(store, cfg.MaxWalletsPerUser, registry)
+	balances := service.NewBalanceService(wallets)
 	return telegram.Run(ctx, cfg.TelegramBotToken, logger, store, wallets, balances)
 }

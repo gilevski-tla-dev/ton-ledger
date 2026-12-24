@@ -15,9 +15,10 @@ type TelegramUser struct {
 }
 
 type WalletAddress struct {
-	ID      int64
-	Network string
-	Address string
+	ID         int64
+	Network    string
+	Address    string
+	Blockchain string
 }
 
 type WalletSubscription struct {

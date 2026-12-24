@@ -9,29 +9,30 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/gilevski-tla-dev/ton-ledger/internal/blockchain/ton"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/wallet"
 )
 
 type pagesProvider struct {
 	testProvider
-	parts []wallet.JettonPage
+	parts []ton.JettonPage
 }
 
-func (p *pagesProvider) Jettons(_ context.Context, _ string, page, size int) (wallet.JettonPage, error) {
+func (p *pagesProvider) Jettons(_ context.Context, _ string, page, size int) (ton.JettonPage, error) {
 	if size != 100 || page >= len(p.parts) {
-		return wallet.JettonPage{}, context.DeadlineExceeded
+		return ton.JettonPage{}, context.DeadlineExceeded
 	}
 	return p.parts[page], nil
 }
 
 func TestWholePortfolio(t *testing.T) {
-	var tokens []wallet.Jetton
+	var tokens []wallet.Asset
 	for i := 1; i <= 100; i++ {
-		tokens = append(tokens, wallet.Jetton{Master: fmt.Sprintf("0:%064x", i), Symbol: "REPEAT", Amount: "1"})
+		tokens = append(tokens, wallet.Asset{Contract: fmt.Sprintf("0:%064x", i), Symbol: "REPEAT", Amount: "1"})
 	}
-	p := &pagesProvider{parts: []wallet.JettonPage{
+	p := &pagesProvider{parts: []ton.JettonPage{
 		{Tokens: tokens, More: true},
-		{USDT: "10", Tokens: []wallet.Jetton{tokens[0], {Master: "0:" + strings.Repeat("a", 64), Scam: true}}},
+		{USDT: "10", Tokens: []wallet.Asset{tokens[0], {Contract: "0:" + strings.Repeat("a", 64), Scam: true}}},
 	}}
 	var batches []int
 	prices := testPrices(func(_ context.Context, a []string) (map[string]wallet.Quote, error) {
@@ -40,22 +41,22 @@ func TestWholePortfolio(t *testing.T) {
 		for _, asset := range a {
 			price := "0.004"
 			switch asset {
-			case wallet.NativeTON:
+			case wallet.Native:
 				price = "1000000"
-			case wallet.USDTMaster:
+			case ton.USDTMaster:
 				price = "0.98"
 			}
 			out[asset] = wallet.Quote{PriceUSD: price}
 		}
 		return out, nil
 	})
-	svc := NewBalanceService(NewWalletService(&testRepo{}, 1), p, prices)
-	out, err := svc.AddAndOverview(t.Context(), 42, friendly)
+	svc := NewBalanceService(NewWalletService(&testRepo{}, 1, testRegistry(t, p, prices)))
+	out, err := svc.AddAndOverview(t.Context(), 42, ton.Mainnet, friendly)
 	// 123 nanotons * 1e6 + 100 * .004 + 10 * .98 = 10.323.
-	if err != nil || out.USD.Total != "10.32" || out.USD.Partial || len(out.Jettons.Tokens) != 3 || !out.Jettons.More || out.Jettons.Hidden != 1 || p.usdCalls != 0 {
+	if err != nil || out.USD.Total != "10.32" || out.USD.Partial || len(out.Tokens.Items) != 3 || !out.Tokens.More || out.Tokens.Hidden != 1 || p.usdCalls != 0 {
 		t.Fatalf("wallet total %q, partial %v, err %v", out.USD.Total, out.USD.Partial, err)
 	}
-	if len(batches) != 2 || batches[0] != 100 || batches[1] != 2 || out.USD.Values[wallet.USDTMaster] != "9.80" || out.USD.Values[wallet.NativeTON] != "0.12" {
+	if len(batches) != 2 || batches[0] != 100 || batches[1] != 2 || out.USD.Values[ton.USDTMaster] != "9.80" || out.USD.Values[wallet.Native] != "0.12" {
 		t.Fatal(batches)
 	}
 	p.parts = p.parts[:1]
@@ -67,25 +68,26 @@ func TestWholePortfolio(t *testing.T) {
 
 type fixedPrices map[string]wallet.Quote
 
+func (f fixedPrices) Network() wallet.Network                                  { return ton.Mainnet }
 func (f fixedPrices) Prices(context.Context, []string) map[string]wallet.Quote { return f }
 
 func TestPartialAndZeroValues(t *testing.T) {
 	now := time.Now().UTC()
-	s := BalanceService{prices: fixedPrices{"a": {PriceUSD: "0.001", Stale: true, UpdatedAt: now}}}
-	page := wallet.JettonPage{Tokens: []wallet.Jetton{
-		{Master: "a", Amount: "123456789012345678901234567895"},
-		{Master: "b", Amount: "42", BaseUnits: true},
-		{Master: "c", Amount: "3"},
+	prices := fixedPrices{"a": {PriceUSD: "0.001", Stale: true, UpdatedAt: now}}
+	page := wallet.TokenPage{Items: []wallet.Asset{
+		{Contract: "a", Amount: "123456789012345678901234567895"},
+		{Contract: "b", Amount: "42", BaseUnits: true},
+		{Contract: "c", Amount: "3"},
 	}}
-	v := s.value(t.Context(), &Overview{TONErr: wallet.ErrNoBalanceData}, page)
+	v := value(t.Context(), prices, &Overview{NativeErr: wallet.ErrNoBalanceData}, page)
 	if !v.Partial || v.Total != "123456789012345678901234567.90" || v.Unpriced != 2 || v.OldestStale != now {
 		t.Fatal(v)
 	}
-	v = s.value(t.Context(), &Overview{}, wallet.JettonPage{})
+	v = value(t.Context(), prices, &Overview{Native: wallet.Balance{Amount: "0.00"}}, wallet.TokenPage{})
 	if v.Total != "0.00" || v.Partial {
 		t.Fatal(v)
 	}
-	v = s.value(t.Context(), &Overview{}, wallet.JettonPage{USDT: "100"})
+	v = value(t.Context(), prices, &Overview{Native: wallet.Balance{Amount: "0"}}, wallet.TokenPage{Pinned: wallet.Asset{Contract: ton.USDTMaster, Amount: "100"}})
 	if v.Total != "" || !v.Partial || v.Unpriced != 1 {
 		t.Fatal("unknown price reported as zero")
 	}
@@ -94,11 +96,11 @@ func TestPartialAndZeroValues(t *testing.T) {
 func TestTimedOutPortfolioCanBeRefreshed(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		// 101 assets require two quote batches. Simulate a timeout on the second.
-		var tokens []wallet.Jetton
+		var tokens []wallet.Asset
 		for i := 1; i <= 100; i++ {
-			tokens = append(tokens, wallet.Jetton{Master: fmt.Sprintf("0:%064x", i), Amount: "1"})
+			tokens = append(tokens, wallet.Asset{Contract: fmt.Sprintf("0:%064x", i), Amount: "1"})
 		}
-		p := &pagesProvider{parts: []wallet.JettonPage{{Tokens: tokens}}}
+		p := &pagesProvider{parts: []ton.JettonPage{{Tokens: tokens}}}
 		var calls []int
 		prices := testPrices(func(ctx context.Context, a []string) (map[string]wallet.Quote, error) {
 			calls = append(calls, len(a))
@@ -112,11 +114,11 @@ func TestTimedOutPortfolioCanBeRefreshed(t *testing.T) {
 			}
 			return out, nil
 		})
-		svc := NewBalanceService(NewWalletService(&testRepo{}, 1), p, prices)
+		svc := NewBalanceService(NewWalletService(&testRepo{}, 1, testRegistry(t, p, prices)))
 		start := time.Now()
 		ctx, cancel := context.WithTimeout(t.Context(), 7*time.Second)
 		defer cancel()
-		first, err := svc.AddAndOverview(ctx, 42, friendly)
+		first, err := svc.AddAndOverview(ctx, 42, ton.Mainnet, friendly)
 		if err != nil || time.Since(start) != 7*time.Second || !first.USD.Partial || first.USD.Total != "99.00" || first.USD.Unpriced != 1 {
 			t.Fatalf("incomplete card: %q, %v", first.USD.Total, err)
 		}

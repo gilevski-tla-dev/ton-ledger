@@ -9,7 +9,7 @@ import (
 	"github.com/gilevski-tla-dev/ton-ledger/internal/wallet"
 )
 
-func (s *Store) InsertWallet(ctx context.Context, user int64, address string, checkCount func(int64) error) (wallet.Wallet, error) {
+func (s *Store) InsertWallet(ctx context.Context, user int64, network wallet.Network, address string, checkCount func(int64) error) (wallet.Wallet, error) {
 	tx, err := s.pool.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelReadCommitted})
 	if err != nil {
 		return wallet.Wallet{}, err
@@ -24,10 +24,10 @@ func (s *Store) InsertWallet(ctx context.Context, user int64, address string, ch
 	if _, err := q.LockUser(ctx, user); err != nil {
 		return wallet.Wallet{}, err
 	}
-	if err := q.EnsureAddress(ctx, address); err != nil {
+	if err := q.EnsureAddress(ctx, db.EnsureAddressParams{Blockchain: network.Chain, Network: network.Environment, Address: address}); err != nil {
 		return wallet.Wallet{}, err
 	}
-	id, err := q.Subscribe(ctx, db.SubscribeParams{TelegramID: user, Address: address})
+	id, err := q.Subscribe(ctx, db.SubscribeParams{TelegramID: user, Blockchain: network.Chain, Network: network.Environment, Address: address})
 	if errors.Is(err, sql.ErrNoRows) {
 		return wallet.Wallet{}, wallet.ErrDuplicate
 	}
@@ -45,7 +45,7 @@ func (s *Store) InsertWallet(ctx context.Context, user int64, address string, ch
 	if err := tx.Commit(); err != nil {
 		return wallet.Wallet{}, err
 	}
-	return wallet.Wallet{ID: id, Address: address}, nil
+	return wallet.Wallet{ID: id, Network: network, Address: address}, nil
 }
 
 func (s *Store) ListWallets(ctx context.Context, user int64) ([]wallet.Wallet, error) {
@@ -55,7 +55,7 @@ func (s *Store) ListWallets(ctx context.Context, user int64) ([]wallet.Wallet, e
 	}
 	items := make([]wallet.Wallet, len(rows))
 	for i, r := range rows {
-		items[i] = wallet.Wallet(r)
+		items[i] = fromRow(db.GetWalletRow(r))
 	}
 	return items, nil
 }
@@ -65,7 +65,7 @@ func (s *Store) GetWallet(ctx context.Context, user, id int64) (wallet.Wallet, e
 	if errors.Is(err, sql.ErrNoRows) {
 		return wallet.Wallet{}, wallet.ErrNotFound
 	}
-	return wallet.Wallet(row), err
+	return fromRow(row), err
 }
 
 func (s *Store) RenameWallet(ctx context.Context, user, id int64, label string) error {
@@ -81,4 +81,8 @@ func changed(n int64, err error) error {
 		return wallet.ErrNotFound
 	}
 	return err
+}
+
+func fromRow(r db.GetWalletRow) wallet.Wallet {
+	return wallet.Wallet{ID: r.ID, Network: wallet.Network{Chain: r.Blockchain, Environment: r.Network}, Address: r.Address, Label: r.Label}
 }

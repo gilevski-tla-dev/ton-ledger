@@ -47,18 +47,18 @@ func (h commands) ProcessPipelineHook(_ redis.ProcessPipelineHook) redis.Process
 func TestRedisCommands(t *testing.T) {
 	r := NewRedis("127.0.0.1:6379", "", 0, time.Minute, 5*time.Minute)
 	defer r.Close()
-	h := commands{"price:v1:usd:corrupt": "not json"}
+	h := commands{"price:v2:corrupt": "not json"}
 	r.client.AddHook(h)
 	now := time.Now().UTC().Add(-500 * time.Millisecond)
-	data := map[string]wallet.Quote{"ton": {PriceUSD: "0.001234567890123456789", UpdatedAt: now}, "other": {Missing: true, UpdatedAt: now}}
+	data := map[string]wallet.Quote{"ton:mainnet:usd:native": {PriceUSD: "0.001234567890123456789", UpdatedAt: now}, "other": {Missing: true, UpdatedAt: now}}
 	if err := r.SetMany(t.Context(), data); err != nil {
 		t.Fatal(err)
 	}
-	if len(h) != 3 || h["price:v1:usd:ton"] == "" {
+	if len(h) != 3 || h["price:v2:ton:mainnet:usd:native"] == "" {
 		t.Fatal(h)
 	}
-	out, err := r.GetMany(t.Context(), []string{"other", "corrupt", "absent", "ton"})
-	if err != nil || len(out) != 2 || out["ton"] != data["ton"] || out["other"] != data["other"] {
+	out, err := r.GetMany(t.Context(), []string{"other", "corrupt", "absent", "ton:mainnet:usd:native"})
+	if err != nil || len(out) != 2 || out["ton:mainnet:usd:native"] != data["ton:mainnet:usd:native"] || out["other"] != data["other"] {
 		t.Fatalf("round trip %v %v", out, err)
 	}
 }

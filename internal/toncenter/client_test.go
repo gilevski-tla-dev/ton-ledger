@@ -41,8 +41,8 @@ func TestBalance(t *testing.T) {
 			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(sample))}, nil
 		})
 		amount, err := c.Balance(t.Context(), "EQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAM9c")
-		if err != nil || amount != 10760137794640 || amount.String() != "10760.13779464 TON" {
-			t.Fatalf("balance = %s, error %v", amount, err)
+		if err != nil || amount != 10760137794640 || amount.Amount() != "10760.13779464" {
+			t.Fatalf("balance = %s, error %v", amount.Amount(), err)
 		}
 		limited, cancel := context.WithTimeout(t.Context(), 250*time.Millisecond)
 		_, err = c.Balance(limited, zero)
@@ -59,12 +59,12 @@ func TestBalance(t *testing.T) {
 func TestDecodeBalance(t *testing.T) {
 	account := func(n string) string { return fmt.Sprintf(`{"accounts":[{"address":"%s","balance":%s}]}`, zero, n) }
 	for input, want := range map[string]string{
-		`"0"`: "0 TON", `"1"`: "0.000000001 TON", `"10000000000"`: "10 TON",
-		`9007199254740993`: "9007199.254740993 TON", `"18446744073709551615"`: "18446744073.709551615 TON",
+		`"0"`: "0", `"1"`: "0.000000001", `"10000000000"`: "10",
+		`9007199254740993`: "9007199.254740993", `"18446744073709551615"`: "18446744073.709551615",
 	} {
 		n, err := decodeBalance(strings.NewReader(account(input)), zero)
-		if err != nil || n.String() != want {
-			t.Errorf("%s => %s, %v", input, n, err)
+		if err != nil || n.Amount() != want {
+			t.Errorf("%s => %s, %v", input, n.Amount(), err)
 		}
 	}
 	for _, bad := range []string{

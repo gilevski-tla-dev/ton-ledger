@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gilevski-tla-dev/ton-ledger/internal/blockchain"
+	"github.com/gilevski-tla-dev/ton-ledger/internal/blockchain/ton"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/wallet"
 )
 
@@ -16,14 +18,14 @@ type testRepo struct {
 	inserts, renames, reads int
 }
 
-func (r *testRepo) InsertWallet(_ context.Context, user int64, address string, checkCount func(int64) error) (wallet.Wallet, error) {
+func (r *testRepo) InsertWallet(_ context.Context, user int64, network wallet.Network, address string, checkCount func(int64) error) (wallet.Wallet, error) {
 	r.inserts++
 	if user != 42 {
 		return wallet.Wallet{}, wallet.ErrNotFound
 	}
 	count := int64(1)
 	if r.item.ID != 0 {
-		if address == r.item.Address {
+		if network == r.item.Network && address == r.item.Address {
 			return wallet.Wallet{}, wallet.ErrDuplicate
 		}
 		count++
@@ -31,7 +33,7 @@ func (r *testRepo) InsertWallet(_ context.Context, user int64, address string, c
 	if err := checkCount(count); err != nil {
 		return wallet.Wallet{}, err
 	}
-	r.item = wallet.Wallet{ID: 7, Address: address}
+	r.item = wallet.Wallet{ID: 7, Network: network, Address: address}
 	return r.item, nil
 }
 
@@ -70,18 +72,18 @@ func (r *testRepo) RemoveWallet(ctx context.Context, user, id int64) error {
 func TestWalletLifecycle(t *testing.T) {
 	ctx := t.Context()
 	repo := &testRepo{}
-	s := NewWalletService(repo, 1)
-	if _, err := s.Add(ctx, 42, "bad input"); err != wallet.ErrAddress || repo.inserts != 0 {
+	s := NewWalletService(repo, 1, testRegistry(t, &testProvider{}, nil))
+	if _, err := s.Add(ctx, 42, ton.Mainnet, "bad input"); err != wallet.ErrAddress || repo.inserts != 0 {
 		t.Fatalf("invalid address reached storage or wrong error: %v", err)
 	}
-	item, err := s.Add(ctx, 42, " "+friendly+" ")
+	item, err := s.Add(ctx, 42, ton.Mainnet, " "+friendly+" ")
 	if err != nil || item.Address != "0:"+strings.Repeat("0", 64) {
 		t.Fatalf("normalized address: %+v, %v", item, err)
 	}
-	if _, err := s.Add(ctx, 42, item.Address); err != wallet.ErrDuplicate {
+	if _, err := s.Add(ctx, 42, ton.Mainnet, item.Address); err != wallet.ErrDuplicate {
 		t.Fatalf("duplicate at limit: %v", err)
 	}
-	if _, err := s.Add(ctx, 42, "0:"+strings.Repeat("a", 64)); err != wallet.ErrLimit {
+	if _, err := s.Add(ctx, 42, ton.Mainnet, "0:"+strings.Repeat("a", 64)); err != wallet.ErrLimit {
 		t.Fatalf("over limit: %v", err)
 	}
 	if err := s.Rename(ctx, 42, item.ID, "bad\nname"); err != wallet.ErrLabel || repo.renames != 0 {
@@ -103,4 +105,13 @@ func TestWalletLifecycle(t *testing.T) {
 	if list, err := s.List(ctx, 42); err != nil || !list.CanAdd() || len(list.Items) != 0 {
 		t.Fatalf("after removal: %+v, %v", list, err)
 	}
+}
+
+func testRegistry(t *testing.T, provider ton.Backend, prices blockchain.PriceSource) *blockchain.Registry {
+	t.Helper()
+	r, err := blockchain.NewRegistry(blockchain.Entry{Provider: ton.New(provider), Prices: prices})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return r
 }

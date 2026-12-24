@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/gilevski-tla-dev/ton-ledger/internal/blockchain/ton"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/wallet"
 )
 
@@ -66,8 +67,8 @@ func (c *Client) wait(ctx context.Context) error {
 	}
 }
 
-func (c *Client) Balance(ctx context.Context, address string) (wallet.NanoTON, error) {
-	raw, err := wallet.Normalize(address)
+func (c *Client) Balance(ctx context.Context, address string) (ton.NanoTON, error) {
+	raw, err := ton.Normalize(address)
 	if err != nil {
 		return 0, err
 	}
@@ -109,7 +110,7 @@ func (c *Client) get(ctx context.Context, path string, query url.Values) (io.Rea
 	return nil, errUnavailable
 }
 
-func decodeBalance(r io.Reader, raw string) (wallet.NanoTON, error) {
+func decodeBalance(r io.Reader, raw string) (ton.NanoTON, error) {
 	const maxBody = 256 << 10
 	data, err := io.ReadAll(io.LimitReader(r, maxBody+1))
 	if err != nil || len(data) > maxBody {
@@ -131,7 +132,7 @@ func decodeBalance(r io.Reader, raw string) (wallet.NanoTON, error) {
 		return 0, errUnavailable
 	}
 	account := result.Accounts[0]
-	got, err := wallet.Normalize(account.Address)
+	got, err := ton.Normalize(account.Address)
 	if err != nil || got != raw {
 		return 0, errUnavailable
 	}
@@ -139,5 +140,5 @@ func decodeBalance(r io.Reader, raw string) (wallet.NanoTON, error) {
 	if err != nil {
 		return 0, errUnavailable
 	}
-	return wallet.NanoTON(n), nil
+	return ton.NanoTON(n), nil
 }
