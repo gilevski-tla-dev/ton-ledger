@@ -10,10 +10,13 @@ import (
 	"syscall"
 	"time"
 
+	"golang.org/x/sync/errgroup"
+
 	"github.com/gilevski-tla-dev/ton-ledger/internal/blockchain"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/blockchain/ton"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/cache"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/config"
+	"github.com/gilevski-tla-dev/ton-ledger/internal/miniapp"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/service"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/storage"
 	"github.com/gilevski-tla-dev/ton-ledger/internal/telegram"
@@ -24,6 +27,7 @@ import (
 func main() {
 	check := flag.Bool("check", false, "validate configuration offline and exit")
 	migrate := flag.Bool("migrate", false, "apply pending migrations without starting Telegram")
+	web := flag.String("web", "", "serve the Mini App and API at this address, e.g. 127.0.0.1:8080")
 	flag.Parse()
 	cfg, err := config.Load()
 	if err != nil {
@@ -45,7 +49,7 @@ func main() {
 		return
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	err = run(ctx, cfg, logger, *migrate)
+	err = run(ctx, cfg, logger, *migrate, *web)
 	stop()
 	if err != nil {
 		slog.Error("Application stopped", "error", err)
@@ -53,7 +57,7 @@ func main() {
 	}
 }
 
-func run(ctx context.Context, cfg config.Config, logger *slog.Logger, migrateOnly bool) error {
+func run(ctx context.Context, cfg config.Config, logger *slog.Logger, migrateOnly bool, web string) error {
 	if !migrateOnly && cfg.TelegramBotToken == "" {
 		return errors.New("set TELEGRAM_BOT_TOKEN in .env to start the bot, or run make config-check")
 	}
@@ -85,5 +89,14 @@ func run(ctx context.Context, cfg config.Config, logger *slog.Logger, migrateOnl
 	}
 	wallets := service.NewWalletService(store, cfg.MaxWalletsPerUser, registry)
 	balances := service.NewBalanceService(wallets)
-	return telegram.Run(ctx, cfg.TelegramBotToken, logger, store, wallets, balances)
+	group, ctx := errgroup.WithContext(ctx)
+	if web != "" {
+		group.Go(func() error {
+			return miniapp.Serve(ctx, web, miniapp.Handler(cfg.TelegramBotToken, wallets, balances))
+		})
+	}
+	group.Go(func() error {
+		return telegram.Run(ctx, cfg.TelegramBotToken, logger, store, wallets, balances)
+	})
+	return group.Wait()
 }

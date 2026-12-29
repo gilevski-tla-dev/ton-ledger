@@ -1,0 +1,85 @@
+.control {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 44px;
+  gap: 7px;
+  overflow: hidden;
+  border: 0;
+  padding: 0;
+  border-radius: 16px;
+  background: transparent;
+  cursor: pointer;
+  font: inherit;
+  color: inherit;
+  transition: background-color .2s, color .2s, opacity .2s;
+}
+.control:disabled { opacity: .6; cursor: wait }
+.control:focus-visible { outline: 2px solid currentColor; outline-offset: -3px }
+.control:active { transition: none }
+.control svg { flex: none; pointer-events: none }
+.wave {
+  position: absolute;
+  pointer-events: none;
+  opacity: 0;
+  width: var(--wave-size, 0);
+  aspect-ratio: 1;
+  left: var(--wave-x);
+  top: var(--wave-y);
+  translate: -50% -50%;
+  border-radius: 50%;
+  background: var(--ripple, rgb(128 128 128 / 18%));
+}
+.pill {
+  --ripple: rgb(255 255 255 / 24%);
+  height: 48px;
+  padding: 0 12px;
+  border-radius: 28px;
+  background: var(--primary);
+  color: var(--primary-text);
+  font-weight: 500;
+  line-height: 1.2;
+}
+.icon { width: 44px; border-radius: 50%; color: var(--hint) }
+.text { color: var(--accent); padding-inline: 8px; font-weight: 500 }
+.island {
+  padding: 8px;
+  border-radius: 24px;
+  background: var(--surface);
+  box-shadow: 0 1px 4px #0000000d;
+  corner-shape: squircle;
+}
+.row {
+  display: flex;
+  padding: 9px 12px 9px 8px;
+  gap: 12px;
+  justify-content: flex-start;
+  width: 100%;
+  min-height: 56px;
+  text-align: start;
+  corner-shape: squircle;
+}
+.row-label { flex: 1; min-width: 0; overflow-wrap: anywhere; line-height: 20px; font-weight: 500 }
+.row-label small { display: block; font-size: 14px; font-weight: 400; line-height: 16px; margin-top: 3px; color: var(--hint) }
+.row-end { display: flex; align-items: center; gap: 4px; max-width: 47%; overflow-wrap: anywhere; text-align: end; font-weight: 500 }
+.row[aria-pressed=true] .row-end { color: var(--accent) }
+@media (hover: hover) {
+  .control:not(:disabled):hover { background-color: var(--hover) }
+  .pill:not(:disabled):hover { background-color: color-mix(in srgb, var(--primary) 92%, black) }
+}
+@media (pointer: coarse) {
+  .row + .row::after {
+    content: "";
+    position: absolute;
+    top: 0;
+    inset-inline: 64px 8px;
+    height: 1px;
+    background: var(--line);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .control { transition: none }
+  .control:active { opacity: .7 }
+}

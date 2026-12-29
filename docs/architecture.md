@@ -18,6 +18,36 @@ The go-telegram/bot SDK polls and routes updates in arrival order. Handlers enqu
 
 Menu replies are best effort. Telegram can confirm updates while work is still in memory, so a restart may lose pending replies. A rate-limited send is retried once after the requested delay. Application logs omit raw SDK errors, request URLs and message bodies.
 
+## Telegram Mini App
+
+The optional `-web` listener serves `web/dist` and the [read-only API](../internal/miniapp/handler.go) in the polling process. Both interfaces share the same service instances, provider rate limits and cache. The web client sends raw Telegram launch data in the `Authorization: tma <initData>` header on each API request. The server verifies the signature with the bot SDK, requires a positive user ID and accepts launch times up to one hour old with 30 seconds of forward clock skew. Treat the header as a credential. Responses use `Cache-Control: no-store`.
+
+- `GET /api/wallets` lists the authenticated user's subscriptions without blockchain calls.
+- `GET /api/wallets/{id}` returns all visible assets from the same seven-second portfolio scan used for chat previews. Only chat messages truncate the results to three additional jettons. The API sets `more` if the scan stopped before the last page. Opening the app selects the first wallet and triggers its balance check. Refresh reloads the list and the selected portfolio. The client keeps amounts, USD values and subscription IDs as decimal strings.
+
+### Frontend layers
+
+The React app follows [Feature-Sliced Design](https://feature-sliced.design/docs/reference). Import other slices through their public `index.ts` using `@/` paths. Dependencies between slices go down the table. Use relative imports within a slice.
+
+| Layer | Responsibility |
+| --- | --- |
+| [app](../web/src/app) | Mount React, initialize Telegram, follow its theme, select the language and host browser demo controls. |
+| [pages/portfolio](../web/src/pages/portfolio) | Coordinate loading, selection, refresh, visibility and error states. Abort the previous request when the wallet changes. |
+| [widgets/assets](../web/src/widgets/assets) | Render the asset list and own the asset detail sheet. |
+| [features/copy-address](../web/src/features/copy-address) | Copy wallet and contract addresses, with manual selection when clipboard access fails. |
+| [entities/wallet](../web/src/entities/wallet) | Define wallet, balance and asset types, API calls, development fixtures and coin icons. |
+| [shared](../web/src/shared) | Provide the Telegram bridge, authenticated HTTP client, localization, formatting and reusable sheet with Telegram back-button handling. |
+
+CI checks dependencies and public imports with [Steiger](../web/steiger.config.js). Single-use slices trigger a warning so the asset list can keep its own sheet while the app has one page.
+
+### Telegram Web A interface
+
+The UI follows the Money screen in [Telegram Web A by Ajaxy and contributors, revision 5ccf8da](https://github.com/Ajaxy/telegram-tt/tree/5ccf8da8192c3013ef64609d4624dc94b33a3c6a/src/components/modals/wallet) ([upstream GPL v3](https://github.com/Ajaxy/telegram-tt/blob/5ccf8da8192c3013ef64609d4624dc94b33a3c6a/LICENSE)). TON Ledger implements these patterns in React and CSS, using the Mini App theme and local portfolio state.
+
+- [Shared UI](../web/src/shared/ui) adapts the interaction patterns of Web A's [Button, RippleEffect, ListItem and Modal](https://github.com/Ajaxy/telegram-tt/tree/5ccf8da8192c3013ef64609d4624dc94b33a3c6a/src/components/ui) and [Island and Control](https://github.com/Ajaxy/telegram-tt/tree/5ccf8da8192c3013ef64609d4624dc94b33a3c6a/src/components/gili/layout). The sheet uses the browser dialog element and Telegram's BackButton.
+- [WalletCard](../web/src/pages/portfolio/ui/WalletCard.tsx) uses Web A's card proportions and balance hierarchy. [useCardFold](../web/src/pages/portfolio/ui/useCardFold.ts) tracks how much of the card has scrolled past the viewport and applies the fold without rerendering React components.
+- [Spoiler](../web/src/shared/ui/Spoiler.tsx) replaces concealed values with particles on the card, in rows and in asset details. This is a display preference. The authenticated client still receives the data. Reduced motion disables the fold and leaves the particles static.
+
 ## Adding a network
 
 The immutable [registry](../internal/blockchain/registry.go) is the source of truth for enabled networks. Only TON mainnet is registered in production. Telegram lists entries in registration order. A disabled network stays visible on existing subscriptions and users can remove them. A missing provider never redirects a request to another network.

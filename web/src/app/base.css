@@ -1,0 +1,48 @@
+:root {
+  font: 16px/1.3 Roboto, -apple-system, BlinkMacSystemFont, "Segoe UI", system-ui, sans-serif;
+  --canvas: var(--tg-theme-secondary-bg-color, #f4f4f5);
+  --surface: var(--tg-theme-section-bg-color, var(--tg-theme-bg-color, white));
+  --text: var(--tg-theme-text-color, #000);
+  --hint: var(--tg-theme-hint-color, #707579);
+  --primary: var(--tg-theme-button-color, #3390ec);
+  --primary-text: var(--tg-theme-button-text-color, white);
+  --accent: var(--tg-theme-link-color, var(--primary));
+  --line: var(--tg-theme-section-separator-color, #0001);
+  --hover: color-mix(in srgb, var(--text) 6%, transparent);
+  --bottom: calc(max(env(safe-area-inset-bottom), var(--tg-safe-area-inset-bottom, 0px)) +
+    var(--tg-content-safe-area-inset-bottom, 0px));
+  --top: calc(max(env(safe-area-inset-top), var(--tg-safe-area-inset-top, 0px)) +
+    var(--tg-content-safe-area-inset-top, 0px));
+  color: var(--text);
+  background: var(--canvas);
+  -webkit-tap-highlight-color: transparent;
+}
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --canvas: var(--tg-theme-secondary-bg-color, #0f0f0f);
+  --surface: var(--tg-theme-section-bg-color, var(--tg-theme-bg-color, #212121));
+  --text: var(--tg-theme-text-color, #fff);
+  --hint: var(--tg-theme-hint-color, #aaa);
+  --primary: var(--tg-theme-button-color, #8774e1);
+  --line: var(--tg-theme-section-separator-color, #fff1);
+}
+* { box-sizing: border-box }
+body, h2, p { margin: 0 }
+#root {
+  margin: 0 auto;
+  max-width: 430px;
+  padding: calc(12px + var(--top)) 16px calc(16px + var(--bottom));
+  display: flex;
+  flex-direction: column;
+}
+h2 { font-size: 17px; font-weight: 600 }
+strong { font-weight: 600 }
+.muted { color: var(--hint); font-size: 14px; line-height: 1.25; margin: 12px 0 }
+.demo-bar { order: -1; display: flex; align-items: center; margin: 0 -6px 12px 4px }
+.demo-bar strong { font-size: 20px; letter-spacing: -.5px }
+.demo-bar > span { color: var(--hint); margin: 2px auto 0 8px; font-size: 14px }
+.demo-bar .text { color: var(--hint); font-size: 15px }
+footer { text-align: center }
+@media (min-width: 601px) {
+  #root { padding-top: max(24px, var(--top)) }
+}

@@ -1,0 +1,18 @@
+.asset-arrow { color: var(--hint); opacity: .7 }
+.details {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  overflow-wrap: anywhere;
+  padding: 4px 8px 8px;
+  gap: 6px;
+}
+.details strong { font-size: 22px }
+.details .muted { margin: 14px 0 0 }
+@media (max-width: 360px) {
+  .holdings .row { padding-inline: 4px; gap: 8px; font-size: 15px }
+  .holdings .row-label small { font-size: 13px }
+  .holdings .row-label .spoiler { width: 3.2em }
+  .holdings .coin { width: 38px; height: 38px }
+}

@@ -1,4 +1,14 @@
 services:
+  cloudpub:
+    profiles: ["cloudpub"]
+    image: cloudpub/cloudpub:${CLOUDPUB_TAG:-latest}
+    environment:
+      TOKEN: ${CLOUDPUB_TOKEN:-}
+    command: ["publish", "--name", "TON Ledger", "http", "host.docker.internal:8080"]
+    volumes:
+      - cloudpub_config:/home/cloudpub
+    networks: [tunnel]
+
   redis:
     image: redis:7.4-alpine
     environment:
@@ -35,3 +45,7 @@ services:
 
 volumes:
   postgres_data:
+  cloudpub_config:
+
+networks:
+  tunnel:

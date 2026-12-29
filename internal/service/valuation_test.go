@@ -59,6 +59,11 @@ func TestWholePortfolio(t *testing.T) {
 	if len(batches) != 2 || batches[0] != 100 || batches[1] != 2 || out.USD.Values[ton.USDTMaster] != "9.80" || out.USD.Values[wallet.Native] != "0.12" {
 		t.Fatal(batches)
 	}
+	full, err := svc.Portfolio(t.Context(), 42, out.Wallet.ID)
+	if err != nil || len(full.Tokens.Items) != 100 || full.Tokens.More || full.Tokens.Hidden != 1 ||
+		full.USD.Total != out.USD.Total || full.Tokens.Pinned.Amount != "10" {
+		t.Fatalf("portfolio: %d visible, more %v, total %q, err %v", len(full.Tokens.Items), full.Tokens.More, full.USD.Total, err)
+	}
 	p.parts = p.parts[:1]
 	out, err = svc.Overview(t.Context(), 42, 7)
 	if err != nil || !out.USD.Partial || out.USD.Total != "5.67" || p.usdCalls != 1 {

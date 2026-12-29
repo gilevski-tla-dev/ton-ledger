@@ -17,3 +17,6 @@ coverage.*
 .DS_Store
 .idea/
 .vscode/
+
+/web/node_modules/
+/web/dist/

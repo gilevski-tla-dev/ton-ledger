@@ -1,7 +1,32 @@
-.PHONY: run config-check setup redis-setup redis-up test-redis db-up db-down migrate test-db generate check test build
+.PHONY: run config-check setup redis-setup redis-up test-redis db-up db-down migrate test-db generate check test build web-dev web-build run-web
 
 run:
 	go run ./cmd/bot
+
+web-dev:
+	npm --prefix web run dev -- --host 127.0.0.1
+
+web-build:
+	npm --prefix web run build
+
+run-web: web-build
+	go run ./cmd/bot -web 127.0.0.1:8080
+
+.PHONY: cloudpub-up cloudpub-down
+export CLOUDPUB_TAG ?= $(if $(filter arm64 aarch64,$(shell uname -m)),latest-arm64,latest)
+
+cloudpub-up:
+	@test -n "$$CLOUDPUB_TOKEN" || grep -Eq '^CLOUDPUB_TOKEN=[^[:space:]]+' .env || { echo "Set CLOUDPUB_TOKEN in .env"; exit 1; }
+	@curl -fsS --max-time 5 http://127.0.0.1:8080/ | grep -q '<title>TON Ledger</title>' || { echo "Start make run-web first"; exit 1; }
+	docker compose up -d cloudpub
+	@for attempt in 1 2 3 4 5 6 7 8 9 10; do \
+		url=$$(docker compose logs --no-log-prefix --no-color cloudpub | grep -F 'host.docker.internal:8080' | grep -Eo 'https://[a-zA-Z0-9.-]+' | tail -1); \
+		if test -n "$$url"; then echo "$$url"; exit 0; fi; \
+		sleep 1; \
+	done; echo "No URL yet. Check docker compose logs cloudpub"; exit 1
+
+cloudpub-down:
+	docker compose stop cloudpub
 
 config-check:
 	go run ./cmd/bot -check

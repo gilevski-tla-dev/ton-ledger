@@ -1,0 +1,7 @@
+.control.copy-address, .manual-address {
+  gap: 6px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  font-size: 15px;
+}
+.manual-address { width: 100%; color: var(--text); background: var(--surface); padding: 8px; border: 1px solid var(--accent) }

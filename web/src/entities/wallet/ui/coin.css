@@ -1,0 +1,16 @@
+.coin {
+  display: grid;
+  place-items: center;
+  flex: none;
+  border-radius: 50%;
+  width: 44px;
+  height: 44px;
+  color: white;
+  background: #8494a5;
+  font-weight: 600;
+}
+.coin svg { width: 74% }
+.coin.ton { background: #0098eb }
+.coin.tether { background: #26a17b }
+.coin.not { background: #151515 }
+.coin.ston { background: #168aff }

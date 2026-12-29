@@ -1,0 +1,7 @@
+.empty { padding-top: 18vh; text-align: center }
+.empty p { margin-bottom: 16px }
+.wallet-icon { color: var(--hint); margin: 0 10px }
+.actions { display: flex; gap: 10px; margin: 16px 0 22px }
+.actions > .pill { flex: 1 }
+.holdings h2 { font-size: 14px; line-height: 20px; font-weight: 500; color: var(--hint); margin: 0 16px 8px }
+.holdings > .muted { text-align: center; font-size: 13px }

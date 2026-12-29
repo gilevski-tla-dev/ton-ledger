@@ -32,10 +32,18 @@ func (s *BalanceService) AddAndOverview(ctx context.Context, user int64, network
 	if err != nil {
 		return Overview{}, err
 	}
-	return s.overview(ctx, item)
+	out, err := s.overview(ctx, item)
+	return preview(out), err
 }
 
 func (s *BalanceService) Overview(ctx context.Context, user, id int64) (Overview, error) {
+	out, err := s.Portfolio(ctx, user, id)
+	return preview(out), err
+}
+
+// Portfolio returns all visible assets collected within the scan deadline.
+// Only the chat preview truncates the result after valuation.
+func (s *BalanceService) Portfolio(ctx context.Context, user, id int64) (Overview, error) {
 	item, err := s.wallets.Get(ctx, user, id)
 	if err != nil {
 		return Overview{}, err
@@ -48,7 +56,6 @@ func (s *BalanceService) overview(ctx context.Context, item wallet.Wallet) (Over
 	if err != nil {
 		return Overview{}, err
 	}
-	const previewSize = 3
 	out := Overview{Wallet: item}
 	out.Native, out.NativeErr = entry.Provider.NativeBalance(ctx, item.Address)
 	out.Tokens, out.TokenErr = portfolio(ctx, entry.Provider, item.Address)
@@ -56,11 +63,16 @@ func (s *BalanceService) overview(ctx context.Context, item wallet.Wallet) (Over
 		out.CheckedAt = time.Now().UTC()
 	}
 	out.USD = value(ctx, entry.Prices, &out, out.Tokens)
+	return out, nil
+}
+
+func preview(out Overview) Overview {
+	const previewSize = 3
 	if len(out.Tokens.Items) > previewSize {
 		out.Tokens.Items = out.Tokens.Items[:previewSize]
 		out.Tokens.More = true
 	}
-	return out, nil
+	return out
 }
 
 type TokenPage struct {

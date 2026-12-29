@@ -4,6 +4,40 @@ A watch-only Telegram bot for tracking public TON addresses. The project aims to
 
 **Status — multichain architecture, TON mainnet enabled.** Telegram users can save public TON mainnet addresses, rename them and remove them from their own list. PostgreSQL keeps each user's language and list across restarts. Wallet cards show TON, USDT and other jetton balances with estimated USD values. NFTs and notifications are planned. See the [roadmap](docs/roadmap.md).
 
+## Telegram Mini App
+
+The [React and TypeScript app](web/src/app/main.tsx) shows saved wallets, USD estimates and the assets returned by the portfolio scan in English and Russian. The card shows the native balance and the estimated USD value of all priced holdings. Use **Wallets** to switch wallets and tap the abbreviated address to copy it. Tap the eye or the card balance to hide or reveal amounts across the app. Tap an asset to inspect its exact balance and address. Manage subscriptions with `/wallets` in the bot.
+
+For browser development, use Node.js 24 and npm from the repository root.
+
+```sh
+npm ci --prefix web
+make web-dev
+```
+
+Open the local URL printed by Vite (normally [127.0.0.1:5173](http://127.0.0.1:5173)). The development server uses [fictional data](web/src/entities/wallet/api/demo.ts) and works without Docker, Telegram or a bot token. Keep credentials out of `web/` and all `VITE_*` variables.
+
+Run `npm --prefix web run lint` to check [frontend architecture](docs/architecture.md#frontend-layers) with Steiger. Run `make web-build` to check TypeScript and build the production bundle. The build rejects the demo wallet module.
+
+### Connect a test bot
+
+1. Install the web dependencies above and complete the [local bot setup](#run-locally) through starting PostgreSQL and Redis. Stop any running poller for the same token.
+2. Run `make run-web`. This type-checks and builds the app into `web/dist`, then starts the bot and serves the build and API at `127.0.0.1:8080`. Run `make web-build` again after UI changes. For a compiled bot, run `./bin/ton-ledger -web 127.0.0.1:8080` from the directory containing `web/dist`.
+3. Use a dedicated HTTPS origin that proxies both `/` and `/api/` to that listener. Forward the Authorization header and keep it out of logs. Configure the [Telegram menu button](https://core.telegram.org/bots/webapps#launching-mini-apps-from-the-menu-button) with the HTTPS URL in [BotFather](https://t.me/BotFather) using `/setmenubutton`.
+4. Open the menu button in the bot chat. The production build requires [signed Telegram launch data](https://core.telegram.org/bots/webapps#validating-data-received-via-the-mini-app). Reopen the app after one hour to renew it. Opening the build directly in a browser shows a Telegram sign-in prompt.
+
+### CloudPub on Docker Desktop
+
+For step 3 above, set `CLOUDPUB_TOKEN` in the root `.env` using the agent token from the [CloudPub dashboard](https://cloudpub.ru/dashboard). With `make run-web` running, use a second terminal:
+
+```sh
+make cloudpub-up
+```
+
+Use the printed HTTPS URL for the test bot menu. The [CloudPub agent](https://cloudpub.ru/docs/docker) forwards requests to `host.docker.internal:8080`, including the Telegram authorization header. It receives only its own token. The Compose profile keeps it out of normal startup and a separate Docker volume retains the agent configuration between runs.
+
+Run `make cloudpub-down` to stop the tunnel. Restore the bot menu separately if you configured it manually. These commands do not change Telegram settings.
+
 ## Run locally
 
 Use Go 1.26 or newer, Make, OpenSSL and Docker Compose v2 with support for `up --wait`. Run commands from the repository root.

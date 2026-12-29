@@ -1,0 +1,19 @@
+.spoiler {
+  display: inline-block;
+  width: 4.2em;
+  max-width: 100%;
+  height: 1em;
+  overflow: hidden;
+  border-radius: .36em;
+  vertical-align: -.15em;
+  background: color-mix(in srgb, currentColor 12%, transparent);
+  user-select: none;
+}
+.spoiler canvas { display: block; width: 100%; height: 100% }
+@media (prefers-reduced-motion: no-preference) {
+  .spoiler-reveal { display: inline-block; max-width: 100%; animation: uncover .28s ease-out }
+  @keyframes uncover {
+    from { clip-path: circle(0 at 50% 50%); opacity: .3 }
+    to { clip-path: circle(75% at 50% 50%); opacity: 1 }
+  }
+}
